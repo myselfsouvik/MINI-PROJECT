@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ACTIVITIES = ("RESTING", "WALKING", "RUNNING")
 COLOURS = {"RESTING": "#2a8be0", "WALKING": "#3caa3c", "RUNNING": "#e5482a"}
 ALERT_NAMES = {"zone_entered": "Dog in zone", "dog_running_at_person": "Dog running at person",
-               "dog_pack": "Pack of dogs"}
+               "dog_pack": "Pack of dogs", "possible_illness": "Dog looks sick", "barking": "Barking"}
 
 
 def _when(ts: float) -> str:

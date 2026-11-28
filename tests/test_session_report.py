@@ -57,7 +57,8 @@ def setup(tmp_path):
 def test_collect_numbers(setup):
     db, _ = setup
     d = collect(db, NOW - 3600, NOW)
-    assert d["dogs_seen"] == 2 and d["alert_counts"] == {"zone_entered": 1, "dog_running_at_person": 0, "dog_pack": 1}
+    assert d["dogs_seen"] == 2 and d["alert_counts"] == {"zone_entered": 1, "dog_running_at_person": 0, "dog_pack": 1,
+                                                    "possible_illness": 0, "barking": 0}
     assert d["activity_seconds"] == {"RESTING": 300, "WALKING": 200, "RUNNING": 40}
     assert d["activity_share"]["RESTING"] == pytest.approx(300 / 540, abs=1e-3)
     assert [a["message"][:6] for a in d["alerts"]] == ["3 dogs", "Dog #1"]

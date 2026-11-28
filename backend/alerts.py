@@ -7,6 +7,12 @@ Alert rules, evaluated on every processed frame.
     dog_running_at_person  a RUNNING dog is getting closer to a person
     dog_pack               3 or more dogs in view at the same time
 
+Two more alert types are raised by the pipeline itself, from the other models:
+
+    possible_illness       the image classifier has kept scoring a dog as "sick"
+                           (backend/health.py); a hint to look, not a diagnosis
+    barking                repeated loud barking on the camera's sound (backend/audio.py)
+
 These are transparent rules on top of the trained models (detector + behaviour);
 we don't claim to detect "aggression" without data to prove it. Each rule has
 a cooldown so one situation produces one alert, not one per frame.
@@ -32,7 +38,7 @@ APPROACH_COOLDOWN = 20.0
 PACK_SIZE = 3
 PACK_COOLDOWN = 60.0
 
-ALERT_TYPES = ("zone_entered", "dog_running_at_person", "dog_pack")
+ALERT_TYPES = ("zone_entered", "dog_running_at_person", "dog_pack", "possible_illness", "barking")
 
 
 @dataclass
@@ -88,6 +94,8 @@ class AlertRules:
     approach: bool = True
     pack: bool = True
     pack_size: int = PACK_SIZE
+    illness: bool = False      # raised by the pipeline (image classifier); off until it is trained on enough photos
+    barking: bool = True       # raised by the pipeline (sound)
 
 
 @dataclass

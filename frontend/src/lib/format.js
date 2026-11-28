@@ -1,12 +1,22 @@
 export const ACTS = ["RESTING", "WALKING", "RUNNING"];
 export const ACT_NAME = { RESTING: "Resting", WALKING: "Walking", RUNNING: "Running" };
 
-export const ALERT_TYPES = ["zone_entered", "dog_running_at_person", "dog_pack"];
+export const ALERT_TYPES = ["zone_entered", "dog_running_at_person", "dog_pack", "possible_illness", "barking"];
 export const ALERT_NAME = {
   zone_entered: "Entered a zone",
   dog_running_at_person: "Ran towards a person",
   dog_pack: "Dogs gathering",
+  possible_illness: "Looks sick",
+  barking: "Barking",
 };
+
+/** The image classifier's view of one dog: null until it has checked enough, else "Looks sick? 82%". */
+export function sickText(health) {
+  if (!health || health.level == null || health.sick == null) return null;
+  return health.level === "low" ? "Looks healthy" : `Looks sick? ${Math.round(health.sick * 100)}%`;
+}
+
+export const SOUND_SOURCE = { video: "the video's sound track", microphone: "this computer's microphone", phone: "the phone's microphone" };
 export const isAlert = (e) => ALERT_TYPES.includes(e?.type);
 
 /** 42 -> "42s", 135 -> "2m 15s", 7200 -> "2.0h" */

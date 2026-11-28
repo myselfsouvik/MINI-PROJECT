@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
         print("  Behaviour: speed thresholds (no models/behaviour.joblib yet, see training/behaviour)")
 
     if args.phone:
-        from backend.phone import ensure_certificate, lan_ips
+        from backend.phone import ensure_certificate, firewall_fix_command, firewall_status, lan_ips
 
         ips = lan_ips()
         cert, key = ensure_certificate(Path(settings.storage_dir) / "certs", ips)
@@ -101,7 +101,17 @@ def main(argv: list[str] | None = None) -> None:
             print(f"          or open https://{ips[0]}:{args.phone_port}/phone?token={token}")
         else:
             print("  Phones: no Wi-Fi address found. Connect this laptop to Wi-Fi or a phone hotspot.")
-        print("  (Windows may ask to allow Python through the firewall: allow it on Private networks.)")
+        allowed, profile = firewall_status(args.phone_port)
+        if allowed is False:
+            print(f"\n  !! Windows Firewall is blocking phones (port {args.phone_port}); the QR code will")
+            print("     show 'This site can't be reached'.")
+            if "Public" in profile:
+                print("     This network is set to Public. Make it Private: Settings > Network & internet >")
+                print("     your network > Network profile type > Private network.")
+            print("     Then, in PowerShell opened as Administrator, run once:")
+            print(f"       {firewall_fix_command(args.phone_port)}\n")
+        elif allowed is None:
+            print("  (Windows may ask to allow Python through the firewall: allow it on Private networks.)")
     elif token:
         print(f"  Other devices need the access token:  ?token={token}")
         print(f"  e.g. http://<this-laptop's-IP>:{args.port}/?token={token}")

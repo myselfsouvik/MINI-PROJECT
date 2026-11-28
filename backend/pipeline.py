@@ -2,8 +2,16 @@
 Detection pipeline: one per camera.
 
     CameraSource ──► YOLO detect + track ──► BehaviourTracker ──► Database
+                                       ├──► image classifier: healthy / sick / not a dog
+                                       │    (backend/classifier.py, smoothed in health.py)
                                        ├──► AlertEngine (zones, running at person, pack)
                                        └──► annotated JPEG for the live stream
+    sound (video track / microphone / phone) ──► AudioMonitor: level, barking alert
+
+A new track is only treated as a dog once two checks agree it is one (about half
+a second): the image classifier, and whether the detector saw a cat / cow /
+horse ... in the same place. Things that aren't dogs get a grey box and are
+never stored or alerted on.
 
 Runs on its own thread. The web server only reads its latest results, so a
 slow model never blocks the API.
@@ -21,10 +29,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from backend.alerts import AlertEngine, AlertRules, DogView, Zone
+from backend.alerts import Alert, AlertEngine, AlertRules, DogView, Zone
+from backend.audio import BARK_COUNT, BARK_WINDOW, AudioInput, AudioMonitor, FileAudio
 from backend.behaviour import RESTING, RUNNING, WALKING, BehaviourTracker, TrackState
 from backend.cameras import CameraSource
 from backend.db import Database
+from backend.health import OTHER_ANIMALS, DogHealth, HealthTracker, overlapping_animal
 from backend.recording import VideoRecorder, write_clip
 
 CLIP_BEFORE = 4.0    # seconds of video kept from before an alert
@@ -49,6 +59,11 @@ def class_ids(names: dict[int, str]) -> tuple[int, int | None]:
             raise ValueError(f"Model has no 'dog' class (classes: {list(names.values())[:10]})")
     return int(dog), by_name.get("person")
 
+
+def other_animal_ids(names: dict[int, str]) -> dict[int, str]:
+    """Class numbers of animals that get mistaken for dogs (only the stock COCO model has them)."""
+    return {int(i): str(n).lower() for i, n in names.items() if str(n).lower() in OTHER_ANIMALS}
+
 # BGR colours per activity
 COLOURS = {
     RESTING: (220, 160, 40),   # blue
@@ -56,6 +71,8 @@ COLOURS = {
     RUNNING: (40, 70, 235),    # red
 }
 PERSON_COLOUR = (170, 170, 170)
+NOT_DOG_COLOUR = (130, 130, 130)
+SICK_COLOUR = (30, 120, 250)         # orange tag when a dog looks sick
 ZONE_COLOUR = (0, 200, 255)          # amber
 ZONE_ACTIVE_COLOUR = (40, 40, 230)   # red while a dog is inside
 
@@ -79,11 +96,17 @@ class PipelineSettings:
     alerts: AlertRules = field(default_factory=AlertRules)   # shared by all cameras
     behaviour_model: object | None = None    # backend.features.BehaviourModel, if trained
     use_behaviour_model: bool = True
+    classifier: object | None = None         # backend.classifier.DogClassifier, if trained
+    use_classifier: bool = True              # healthy / sick scores (and not_dog votes)
+    filter_not_dogs: bool = True             # hide tracks that turn out not to be dogs
+    use_sound: bool = True                   # listen to video files' sound tracks
+    bark_count: int = BARK_COUNT             # barks within 10 s that raise a barking alert
 
 
 @dataclass
 class _DogRecord:
-    db_id: int
+    db_id: int | None = None       # database row, made once the track is confirmed as a dog
+    rejected: bool = False         # currently judged "not a dog"
     announced: bool = False
     last_obs: float = 0.0
     last_snap: float = 0.0
@@ -101,6 +124,8 @@ class LiveState:
     inference_fps: float = 0.0
     dogs: list = field(default_factory=list)
     people: int = 0
+    not_dogs: list = field(default_factory=list)   # tracks hidden by the not-a-dog filter
+    audio: dict | None = None
     updated: float = 0.0
 
 
@@ -119,8 +144,12 @@ class Pipeline:
         self.alerts = AlertEngine(rules=settings.alerts)
         self.reload_zones()
         self._records: dict[int, _DogRecord] = {}
+        self.health = HealthTracker()
+        self.audio: AudioMonitor | None = None
+        self._last_dog_seen = -1e9
         self._model = None
         self._dog_cls, self._person_cls = DOG_CLASS, PERSON_CLASS
+        self._other_cls: dict[int, str] = {}
         self._pending_model = None   # (model, dog_cls, person_cls) waiting to be swapped in
 
         self._lock = threading.Lock()
@@ -146,8 +175,11 @@ class Pipeline:
 
         self._model = YOLO(self.settings.model_path)
         self._dog_cls, self._person_cls = class_ids(self._model.names)
+        self._other_cls = other_animal_ids(self._model.names)
         if not self.camera.is_running:
             self.camera.start()
+        if self.camera.kind == "file" and self.settings.use_sound:
+            self.attach_audio(FileAudio(str(self.camera.value), lambda: self.camera.position))
         self._thread = threading.Thread(target=self._run, name=f"pipe-{self.source_id}", daemon=True)
         self._thread.start()
         return self
@@ -161,9 +193,29 @@ class Pipeline:
             self._save_clip(job, background=False)
         self._clip_jobs = []
         self.camera.stop()
+        self.detach_audio()
         self._flush_all(time.time())
         if self.live.status in ("running", "starting"):
             self.live.status = "stopped"
+
+    # -- sound -------------------------------------------------------------------
+
+    def attach_audio(self, source: AudioInput) -> None:
+        """Listen to this sound for the camera (replaces any earlier one)."""
+        old, self.audio = self.audio, AudioMonitor(source)
+        if old is not None:
+            old.close()
+
+    def detach_audio(self) -> None:
+        old, self.audio = self.audio, None
+        if old is not None:
+            old.close()
+        with self._lock:
+            self.live.audio = None
+
+    @property
+    def audio_kind(self) -> str | None:
+        return self.audio.source.kind if self.audio else None
 
     @property
     def camera_key(self) -> str:
@@ -191,7 +243,9 @@ class Pipeline:
         for state in list(self.behaviour.tracks.values()):
             self._dog_left(state, now)
         self.behaviour = BehaviourTracker()
+        self.health.clear()
         self._model, self._dog_cls, self._person_cls = model, dog, person
+        self._other_cls = other_animal_ids(model.names)
 
     # -- manual recording ---------------------------------------------------------
 
@@ -235,6 +289,7 @@ class Pipeline:
                 "frame_width": s.frame_width, "frame_height": s.frame_height,
                 "camera_fps": round(s.camera_fps, 1), "inference_fps": round(s.inference_fps, 1),
                 "dogs": list(s.dogs), "people": s.people, "updated": s.updated,
+                "not_dogs": list(s.not_dogs), "audio": s.audio,
             }
 
     # -- main loop -----------------------------------------------------------
@@ -257,6 +312,8 @@ class Pipeline:
 
                 t0 = time.perf_counter()
                 wanted = [c for c in (self._person_cls, self._dog_cls) if c is not None]
+                if self.settings.filter_not_dogs:
+                    wanted += list(self._other_cls)
                 result = self._model.track(
                     frame, persist=True, classes=wanted,
                     conf=self.settings.confidence, tracker=self.settings.tracker, imgsz=self.settings.imgsz,
@@ -285,6 +342,8 @@ class Pipeline:
         s = self.settings
         self.behaviour.classifier = s.behaviour_model if s.use_behaviour_model else None
 
+        other_animals: list[tuple] = []        # (box, confidence, name) of cats, cows, ...
+        dog_boxes: list[tuple] = []            # (box, confidence, track id)
         boxes = result.boxes
         if boxes is not None and len(boxes):
             xyxy = boxes.xyxy.cpu().numpy()
@@ -302,28 +361,75 @@ class Pipeline:
                     if self.settings.draw_people:
                         x1, y1, x2, y2 = map(int, box)
                         cv2.rectangle(annotated, (x1, y1), (x2, y2), PERSON_COLOUR, 1)
-                    continue
-                if c != self._dog_cls:
-                    continue
-                if tid is None:      # tracker hasn't confirmed this dog yet
-                    continue
-                state, is_new = self.behaviour.update(int(tid), box, now, float(p))
-                rec = self._record_for(state, is_new, now)
-                self._store(state, rec, raw, box, now)
-                self._draw_dog(annotated, state, rec, box)
-                info = self._dog_json(state, rec, box)
-                info["zones"] = [z.name for z in self.alerts.zones_containing(box, w, h)]
-                dogs_live.append(info)
-                dog_views.append(DogView(rec.db_id, box, state.activity))
+                elif c in self._other_cls:
+                    other_animals.append((box, p, self._other_cls[c]))
+                elif c == self._dog_cls and tid is not None:   # None: tracker hasn't confirmed it yet
+                    dog_boxes.append((box, p, int(tid)))
+
+        # 1. Update every dog track, and collect the ones due for an image check.
+        tracks, to_check = [], []
+        for box, p, tid in dog_boxes:
+            state, is_new = self.behaviour.update(tid, box, now, p)
+            if is_new:
+                self.health.forget(tid)
+            rec = self._record_for(state, is_new, now)
+            if self.health.due(tid, now):
+                other = overlapping_animal(box, p, other_animals) if s.filter_not_dogs else None
+                to_check.append((tid, box, other))
+            tracks.append((state, rec, box))
+
+        # 2. Image classifier on all due crops at once (one batch is much faster than one by one).
+        if to_check:
+            clf = s.classifier if s.use_classifier else None
+            probs = clf.predict([self._crop(raw, box) for _, box, _ in to_check]) if clf else [None] * len(to_check)
+            for (tid, _, other), pr in zip(to_check, probs):
+                self.health.add_vote(tid, now, pr or None, other)
+
+        # 3. Dogs are stored, drawn and alerted on; tracks that aren't dogs (yet) are only drawn grey.
+        sick_alerts, not_dogs = [], []
+        for state, rec, box in tracks:
+            hl = self.health.get(state.track_id)
+            if s.filter_not_dogs and not hl.decided:
+                self._draw_other(annotated, box, "checking...")
+                continue
+            if s.filter_not_dogs and hl.is_not_dog:
+                self._reject(state, rec, hl, now)
+                self._draw_other(annotated, box, f"not a dog ({hl.other_animal})" if hl.other_animal else "not a dog")
+                not_dogs.append({"track_id": state.track_id, "box": [round(v, 1) for v in box],
+                                 "looks_like": hl.other_animal})
+                continue
+            if rec.rejected:
+                self._accept_again(rec)
+            self._store(state, rec, raw, box, now, hl)
+            self._draw_dog(annotated, state, rec, box, hl)
+            info = self._dog_json(state, rec, box)
+            info["health"] = hl.summary()
+            info["zones"] = [z.name for z in self.alerts.zones_containing(box, w, h)]
+            dogs_live.append(info)
+            dog_views.append(DogView(rec.db_id, box, state.activity))
+            if s.alerts.illness and self.health.illness_alert_due(state.track_id):
+                sick_alerts.append(Alert("possible_illness",
+                                         f"Dog #{rec.db_id} looks sick in {hl.sick * 100:.0f}% of recent checks "
+                                         f"(image classifier, not a diagnosis)", dog_id=rec.db_id))
+        if dogs_live:
+            self._last_dog_seen = now
 
         for gone in self.behaviour.expire(now):
             self._dog_left(gone, now)
 
+        # 4. Sound: level for the dashboard, and barking while a dog is (or just was) in view.
+        audio_info, sound_alerts = None, []
+        if self.audio is not None:
+            for ev in self.audio.update(now, s.bark_count):
+                if s.alerts.barking and now - self._last_dog_seen <= BARK_WINDOW:
+                    sound_alerts.append(Alert(ev.type, ev.message))
+            audio_info = self.audio.snapshot(now)
+
         if self.settings.draw_zones:
             self._draw_zones(annotated, dog_views, w, h)
-        self._draw_hud(annotated, len(dogs_live), people, infer_fps)
+        self._draw_hud(annotated, len(dogs_live), people, infer_fps, audio_info)
 
-        for alert in self.alerts.evaluate(now, dog_views, person_boxes, w, h):
+        for alert in self.alerts.evaluate(now, dog_views, person_boxes, w, h) + sick_alerts + sound_alerts:
             self._raise_alert(alert, annotated, now)
 
         q = [cv2.IMWRITE_JPEG_QUALITY, self.settings.jpeg_quality]
@@ -345,6 +451,8 @@ class Pipeline:
             self.live.inference_fps = infer_fps
             self.live.dogs = dogs_live
             self.live.people = people
+            self.live.not_dogs = not_dogs
+            self.live.audio = audio_info
             self.live.updated = now
 
     # -- per-dog bookkeeping ---------------------------------------------------
@@ -352,12 +460,42 @@ class Pipeline:
     def _record_for(self, state: TrackState, is_new: bool, now: float) -> _DogRecord:
         rec = self._records.get(state.track_id)
         if rec is None or is_new:
-            db_id = self.db.add_dog(self.source_id, state.track_id, now, state.confidence)
-            rec = _DogRecord(db_id=db_id)
+            rec = _DogRecord()           # its database row is made once it is confirmed as a dog
             self._records[state.track_id] = rec
         return rec
 
-    def _store(self, state: TrackState, rec: _DogRecord, raw: np.ndarray, box, now: float) -> None:
+    def _reject(self, state: TrackState, rec: _DogRecord, health: DogHealth, now: float) -> None:
+        """The track turned out not to be a dog."""
+        if rec.rejected:
+            return
+        rec.rejected = True
+        if rec.db_id is None:
+            return
+        if not rec.announced:            # seen too briefly to matter: forget it completely
+            self.db.delete_dog(rec.db_id)
+            (self.storage_dir / f"dogs/dog_{rec.db_id}.jpg").unlink(missing_ok=True)
+            self._records[state.track_id] = _DogRecord(rejected=True)
+            return
+        self.db.set_not_dog(rec.db_id, True)
+        looks = f" (the detector also sees a {health.other_animal})" if health.other_animal else ""
+        self.db.add_event(self.source_id, "not_a_dog", f"Dog #{rec.db_id} is probably not a dog{looks}",
+                          dog_id=rec.db_id, snapshot=f"dogs/dog_{rec.db_id}.jpg", ts=now)
+
+    def _accept_again(self, rec: _DogRecord) -> None:
+        rec.rejected = False
+        if rec.db_id is not None:
+            self.db.set_not_dog(rec.db_id, False)
+
+    @staticmethod
+    def _crop(frame: np.ndarray, box) -> np.ndarray:
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = box
+        return frame[int(max(0, y1)):int(min(h, y2)), int(max(0, x1)):int(min(w, x2))]
+
+    def _store(self, state: TrackState, rec: _DogRecord, raw: np.ndarray, box, now: float,
+               health: DogHealth | None = None) -> None:
+        if rec.db_id is None:
+            rec.db_id = self.db.add_dog(self.source_id, state.track_id, now, state.confidence)
         rec.max_speed = max(rec.max_speed, state.speed)
         snapshot = None
         best = None
@@ -383,15 +521,21 @@ class Pipeline:
             centre = (round(state.center[0] / fw, 4), round(state.center[1] / fh, 4))
             self.db.add_observation(rec.db_id, now, centre, state.speed,
                                     state.activity, state.confidence)
+            sick = health.sick if health is not None else None
             self.db.update_dog(rec.db_id, last_seen=now, seconds_in=state.seconds_in,
-                               max_speed=rec.max_speed, best_confidence=best, snapshot=snapshot)
+                               max_speed=rec.max_speed, best_confidence=best, snapshot=snapshot,
+                               sick_score=round(sick, 4) if sick is not None else None,
+                               health_checks=health.sick_votes if health is not None else None)
         elif snapshot:
             self.db.update_dog(rec.db_id, last_seen=now, seconds_in=state.seconds_in,
                                max_speed=rec.max_speed, best_confidence=best, snapshot=snapshot)
 
     def _dog_left(self, state: TrackState, now: float) -> None:
         rec = self._records.pop(state.track_id, None)
-        if rec is None:
+        self.health.forget(state.track_id)
+        if rec is None or rec.db_id is None:
+            return
+        if rec.rejected:                 # not a dog: already marked, no "left" event
             return
         self.db.update_dog(rec.db_id, last_seen=state.last_seen, seconds_in=state.seconds_in,
                            max_speed=rec.max_speed)
@@ -482,7 +626,8 @@ class Pipeline:
                         colour, 2, cv2.LINE_AA)
         cv2.addWeighted(overlay, 0.18, img, 0.82, 0, dst=img)
 
-    def _draw_dog(self, img: np.ndarray, state: TrackState, rec: _DogRecord, box) -> None:
+    def _draw_dog(self, img: np.ndarray, state: TrackState, rec: _DogRecord, box,
+                  health: DogHealth | None = None) -> None:
         colour = COLOURS[state.activity]
         x1, y1, x2, y2 = map(int, box)
         if self.settings.draw_trails and len(state.trail) > 1:
@@ -495,9 +640,27 @@ class Pipeline:
         cv2.rectangle(img, (x1, ty - th - 6), (x1 + tw + 6, ty), colour, -1)
         cv2.putText(img, label, (x1 + 3, ty - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
                     (255, 255, 255), 1, cv2.LINE_AA)
+        if health is not None and health.level in ("medium", "high"):
+            tag = f"looks sick? {health.sick * 100:.0f}%"
+            (gw, gh), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+            gy = min(img.shape[0] - 2, y2 + gh + 6)
+            cv2.rectangle(img, (x1, gy - gh - 6), (x1 + gw + 6, gy), SICK_COLOUR, -1)
+            cv2.putText(img, tag, (x1 + 3, gy - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                        (255, 255, 255), 1, cv2.LINE_AA)
 
-    def _draw_hud(self, img: np.ndarray, dogs: int, people: int, fps: float) -> None:
+    @staticmethod
+    def _draw_other(img: np.ndarray, box, text: str) -> None:
+        """Thin grey box for a track that isn't (or isn't yet) treated as a dog."""
+        x1, y1, x2, y2 = map(int, box)
+        cv2.rectangle(img, (x1, y1), (x2, y2), NOT_DOG_COLOUR, 1)
+        cv2.putText(img, text, (x1 + 3, max(14, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                    NOT_DOG_COLOUR, 1, cv2.LINE_AA)
+
+    def _draw_hud(self, img: np.ndarray, dogs: int, people: int, fps: float,
+                  audio: dict | None = None) -> None:
         text = f"{self.camera.name}  |  dogs {dogs}  people {people}  |  {fps:.1f} fps"
+        if audio and audio.get("level_db") is not None:
+            text += f"  |  sound {audio['level_db']:.0f} dB" + ("  LOUD" if audio.get("loud") else "")
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)
         x2, y2 = min(img.shape[1], tw + 20), th + 16
         strip = img[0:y2, 0:x2]

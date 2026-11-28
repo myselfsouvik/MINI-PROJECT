@@ -84,6 +84,10 @@ export default function DogProfile() {
             <div><b>{(d.max_speed || 0).toFixed(1)}</b>top speed<span className="muted small"> (body heights a second)</span></div>
             <div><b>{Math.round(d.best_confidence * 100)}%</b>best detection</div>
             <div><b>{alerts}</b>{alerts === 1 ? "alert" : "alerts"}</div>
+            {d.sick_score != null && d.health_checks >= 3 ? (
+              <div title={`Average of ${d.health_checks} image classifier checks`}><b>{Math.round(d.sick_score * 100)}%</b>looks sick
+                <span className="muted small"> (classifier score, not a diagnosis)</span></div>
+            ) : null}
           </div>
         </div>
       </section>

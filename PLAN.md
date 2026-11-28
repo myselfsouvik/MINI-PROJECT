@@ -130,6 +130,8 @@ MINI-PROJECT/
 - [x] Laptop webcam, phone over USB and phone over Wi-Fi/QR all work as sources
 - [ ] Fine-tuned detector shows a measurable improvement over the stock model on our own test set (evaluation tools ready, needs labelled footage)
 - [ ] Behaviour classifier with reported accuracy / F1 / confusion matrix (training scripts ready, needs labelled clips)
+- [x] Image classifier (healthy / sick / not a dog) with cross-validated accuracy, F1 and confusion matrix, plus the not-a-dog filter (34 photos for now; needs 50+ per class)
+- [x] Sound: loudness and barking alert from video sound tracks, phone microphone and laptop microphone
 - [x] At least 2 working alert types with snapshots (3 types, with photo and clip)
 - [x] Analytics and Insights pages show real charts
 - [x] Backup demo video ready (`start.bat --demo`)

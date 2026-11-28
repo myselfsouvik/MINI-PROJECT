@@ -89,6 +89,70 @@ def ensure_certificate(cert_dir: Path, ips: list[str]) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+FIREWALL_RULE_NAME = "DogWatch phone camera"
+
+# Is there an enabled inbound Allow rule for this TCP port, or for this Python program,
+# on the profile (Private/Public/Domain) of the network the laptop is on right now?
+# Uses the firewall COM API: fast, and readable without admin rights (the NetSecurity
+# cmdlets are slow and partly need admin).
+_FIREWALL_PS = r"""
+$ErrorActionPreference = 'Stop'
+$port = {port}; $exe = '{exe}'
+$fw = New-Object -ComObject HNetCfg.FwPolicy2
+$cur = $fw.CurrentProfileTypes          # bitmask: 1 Domain, 2 Private, 4 Public
+if (-not $fw.FirewallEnabled($cur -band 7)) {{ 'allowed'; exit }}
+function Has-Port($list) {{
+    foreach ($p in "$list".Split(',')) {{
+        $p = $p.Trim()
+        if ($p -eq '*') {{ return $true }}
+        if ($p -match '^(\d+)-(\d+)$') {{ if ($port -ge [int]$matches[1] -and $port -le [int]$matches[2]) {{ return $true }} }}
+        elseif ($p -eq "$port") {{ return $true }}
+    }}
+    $false
+}}
+$ok = $false
+foreach ($r in $fw.Rules) {{
+    if (-not $r.Enabled -or $r.Direction -ne 1 -or $r.Action -ne 1 -or -not ($r.Profiles -band $cur)) {{ continue }}
+    if ($r.Protocol -ne 6 -and $r.Protocol -ne 256) {{ continue }}
+    if ($r.ApplicationName -and $r.ApplicationName -ne $exe) {{ continue }}
+    if (Has-Port $r.LocalPorts) {{ $ok = $true; break }}
+}}
+$names = @(); if ($cur -band 1) {{ $names += 'Domain' }}; if ($cur -band 2) {{ $names += 'Private' }}; if ($cur -band 4) {{ $names += 'Public' }}
+if ($ok) {{ 'allowed' }} else {{ 'blocked:' + ($names -join ',') }}
+"""
+
+
+def firewall_status(port: int) -> tuple[bool | None, str]:
+    """
+    (allowed, network_profile) for phones reaching ``port`` through Windows Firewall.
+    allowed is None when it can't be checked (not Windows, PowerShell missing, timeout).
+    """
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return None, ""
+    exe = getattr(sys, "_base_executable", sys.executable)
+    script = _FIREWALL_PS.format(port=int(port), exe=exe.replace("'", "''"))
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, timeout=20,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    if out == "allowed":
+        return True, ""
+    if out.startswith("blocked:"):
+        return False, out.split(":", 1)[1]
+    return None, ""
+
+
+def firewall_fix_command(port: int) -> str:
+    """One-line admin PowerShell command that lets phones on Private networks reach ``port``."""
+    return (f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME} (TCP {port})' -Direction Inbound "
+            f"-Protocol TCP -LocalPort {port} -Action Allow -Profile Private")
+
+
 def qr_svg(text: str) -> str:
     """QR code for ``text`` as an SVG string (no image libraries needed)."""
     import qrcode

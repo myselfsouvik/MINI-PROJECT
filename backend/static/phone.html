@@ -40,6 +40,8 @@
   .msg { color: var(--muted); font-size: 14px; margin: 0; }
   .msg.err { color: #ff8a73; }
   .hidden { display: none !important; }
+  .check { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 15px; }
+  .check input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -58,6 +60,7 @@
   <div class="row" id="setupRow">
     <input id="name" maxlength="40" placeholder="Camera name, e.g. Gate phone" aria-label="Camera name">
   </div>
+  <label class="check" id="listenRow"><input type="checkbox" id="listen"> Also listen for barking (uses the microphone; only loudness numbers are sent, never the sound)</label>
   <div class="row">
     <button id="startBtn" style="flex:1">Start camera</button>
     <button id="flipBtn" class="secondary hidden" aria-label="Switch camera">↺ Flip</button>
@@ -78,6 +81,7 @@ const MAX_FPS = 12;
 
 let stream = null, ws = null, facing = "environment", running = false;
 let waitingAck = false, lastSend = 0, sentTimes = [], wakeLock = null, retry = 0;
+let audioCtx = null, audioNode = null, audioTimer = null, pendingWindows = [], soundNote = "";
 
 function setStatus(state, text, isError = false) {
   $("dot").className = "dot " + state;
@@ -99,12 +103,67 @@ function preflight() {
 
 async function openCamera() {
   if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
-    audio: false,
-  });
+  stopAudio();
+  const video = { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } };
+  const listen = $("listen").checked;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video, audio: listen });
+    soundNote = "";
+  } catch (e) {
+    if (!listen) throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });   // camera without microphone
+    soundNote = " Microphone not allowed, so no barking detection.";
+  }
   $("video").srcObject = stream;
   await $("video").play().catch(() => {});
+  if (stream.getAudioTracks().length) startAudio();
+}
+
+// Sound: measure loudness (dBFS) and zero-crossing rate every 0.25 s on the phone,
+// and send only those two numbers per window. The server decides what is barking.
+function measure(buf) {
+  let sum = 0, crossings = 0;
+  for (let i = 0; i < buf.length; i++) {
+    sum += buf[i] * buf[i];
+    if (i && (buf[i] < 0) !== (buf[i - 1] < 0)) crossings++;
+  }
+  const rms = Math.sqrt(sum / buf.length);
+  const db = rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
+  return [Math.round(db * 10) / 10, Math.round(crossings / (buf.length - 1) * 1000) / 1000];
+}
+
+function startAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  audioCtx = new Ctx();
+  audioCtx.resume?.();
+  const source = audioCtx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+  audioNode = audioCtx.createScriptProcessor(2048, 1, 1);
+  const per = Math.round(audioCtx.sampleRate * 0.25);
+  const buf = new Float32Array(per);
+  let n = 0;
+  audioNode.onaudioprocess = (e) => {
+    const x = e.inputBuffer.getChannelData(0);
+    for (let i = 0; i < x.length; i++) {
+      buf[n++] = x[i];
+      if (n === per) { pendingWindows.push(measure(buf)); n = 0; }
+    }
+  };
+  source.connect(audioNode);
+  audioNode.connect(audioCtx.destination);     // silent: the output buffer is never filled
+  audioTimer = setInterval(() => {
+    if (pendingWindows.length > 40) pendingWindows.splice(0, pendingWindows.length - 40);
+    if (pendingWindows.length && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "audio", windows: pendingWindows.splice(0) }));
+    }
+  }, 500);
+}
+
+function stopAudio() {
+  clearInterval(audioTimer); audioTimer = null;
+  try { audioNode?.disconnect(); } catch {}
+  audioCtx?.close?.().catch?.(() => {});
+  audioCtx = null; audioNode = null; pendingWindows = [];
 }
 
 function wsUrl() {
@@ -123,7 +182,7 @@ function connect() {
     const data = JSON.parse(m.data);
     if (data.type === "ready") {
       retry = 0;
-      setStatus("live", `Connected as "${data.name}". The laptop is analysing this camera.`);
+      setStatus("live", `Connected as "${data.name}". The laptop is analysing this camera${audioCtx ? " and its sound" : ""}.${soundNote}`);
       waitingAck = false;
       scheduleSend();
     } else if (data.type === "ack") {
@@ -147,9 +206,10 @@ function connect() {
 function showDetections(d) {
   const b = $("badge");
   b.classList.remove("hidden");
-  if (!d.dogs.length) { b.innerHTML = `No dogs in view${d.people ? ` · ${d.people} people` : ""}`; return; }
+  const sound = d.sound_db != null ? ` · sound ${Math.round(d.sound_db)} dB${d.loud ? " (loud)" : ""}` : "";
+  if (!d.dogs.length) { b.innerHTML = `No dogs in view${d.people ? ` · ${d.people} people` : ""}${sound}`; return; }
   const acts = d.dogs.map(x => `#${x.dog_id} ${x.activity.toLowerCase()}`).join(", ");
-  b.innerHTML = `<b>${d.dogs.length} dog${d.dogs.length > 1 ? "s" : ""}</b> · ${acts}`;
+  b.innerHTML = `<b>${d.dogs.length} dog${d.dogs.length > 1 ? "s" : ""}</b> · ${acts}${sound}`;
 }
 
 // Send one frame, then wait for the laptop's reply (ack) before the next one.
@@ -204,6 +264,7 @@ async function start() {
   running = true;
   await keepScreenOn();
   $("setupRow").classList.add("hidden");
+  $("listenRow").classList.add("hidden");
   $("flipBtn").classList.remove("hidden");
   $("startBtn").textContent = "Stop";
   $("startBtn").className = "stop";
@@ -216,6 +277,7 @@ function stop(resetMsg = true) {
   clearTimeout(sendTimer);
   waitingAck = false;
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  stopAudio();
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null;
   $("video").srcObject = null;
@@ -223,6 +285,7 @@ function stop(resetMsg = true) {
   $("badge").classList.add("hidden");
   $("flipBtn").classList.add("hidden");
   $("setupRow").classList.remove("hidden");
+  $("listenRow").classList.remove("hidden");
   $("startBtn").textContent = "Start camera";
   $("startBtn").className = "";
   $("fps").textContent = "";

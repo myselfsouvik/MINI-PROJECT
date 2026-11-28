@@ -1,7 +1,7 @@
 // Small shared pieces used on several pages.
 import { useState } from "react";
 import { withToken } from "../lib/api.js";
-import { ACT_NAME, ACTS, ALERT_NAME, ago, clock, duration, pct } from "../lib/format.js";
+import { ACT_NAME, ACTS, ALERT_NAME, ago, clock, duration, pct, sickText, SOUND_SOURCE } from "../lib/format.js";
 
 const ACT_VAR = { RESTING: "var(--rest)", WALKING: "var(--walk)", RUNNING: "var(--run)" };
 
@@ -9,6 +9,7 @@ const ACT_VAR = { RESTING: "var(--rest)", WALKING: "var(--walk)", RUNNING: "var(
 export function DogTag({ d, camera }) {
   const zone = (d.zones || []).join(", ");
   const model = d.behaviour && d.behaviour !== d.activity ? `, model says ${String(d.behaviour).toLowerCase()}` : "";
+  const health = sickText(d.health);
   return (
     <li className={`tag ${d.activity}`}>
       <span className="id">#{d.dog_id}</span>
@@ -17,6 +18,7 @@ export function DogTag({ d, camera }) {
         {duration(d.seconds_visible)} in view{camera ? ` on ${camera}` : ""}, {Math.round(d.confidence * 100)}% sure
       </span>
       {zone ? <span className="zone">In {zone}</span> : null}
+      {health ? <span className={`health ${d.health.level}`} title="From the image classifier. Not a diagnosis.">{health}</span> : null}
     </li>
   );
 }
@@ -86,6 +88,44 @@ export function EmptyState({ title, children, actions, dark }) {
       <h2>{title}</h2>
       {children ? <p>{children}</p> : null}
       {actions ? <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>{actions}</div> : null}
+    </div>
+  );
+}
+
+/** Live sound of one camera: level meter, barks and a one-minute loudness sparkline. */
+export function SoundPanel({ audio, onCamera }) {
+  if (!audio) {
+    return <p className="muted small">No sound on {onCamera ? "this camera" : "it"}. Video files use their sound track; a phone can listen too; the laptop microphone can be turned on in Settings.</p>;
+  }
+  const from = SOUND_SOURCE[audio.source] || audio.source;
+  if (audio.status === "no_sound") return <p className="muted small">This video has no sound track.</p>;
+  if (audio.status === "error") return <p className="error small">{audio.error || "The sound can't be read."}</p>;
+  const level = audio.level_db;
+  const fill = level == null ? 0 : Math.max(0, Math.min(1, (level + 60) / 60));
+  const hist = audio.history || [];
+  const W = 240, H = 36;
+  const pts = hist.map((v, i) => {
+    const x = hist.length > 1 ? (i / (hist.length - 1)) * W : 0;
+    const y = H - Math.max(0, Math.min(1, (v + 60) / 60)) * H;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  return (
+    <div className="sound">
+      <div className="sound-row">
+        <div className={`meter${audio.loud ? " loud" : ""}`} role="meter" aria-valuemin={-60} aria-valuemax={0}
+             aria-valuenow={level ?? -60} aria-label="Sound level"><i style={{ width: `${fill * 100}%` }} /></div>
+        <b>{level == null ? "–" : `${Math.round(level)} dB`}</b>
+        {audio.loud ? <span className="loud-tag">LOUD</span> : null}
+      </div>
+      {hist.length > 1 ? (
+        <svg className="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-label="Loudness, last minute">
+          <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      ) : null}
+      <p className="muted small">
+        {audio.barks_recent} barks in the last 10 s · {audio.barks_total} in all · from {from}
+        {audio.status === "starting" ? " (starting…)" : ""}
+      </p>
     </div>
   );
 }

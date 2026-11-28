@@ -152,6 +152,20 @@ def check_network(phone: bool) -> Check:
                  if phone else "")
 
 
+def check_firewall(port: int) -> Check | None:
+    from backend.phone import firewall_fix_command, firewall_status
+
+    allowed, profile = firewall_status(port)
+    if allowed is None:
+        return None
+    if allowed:
+        return Check("Firewall", OK, f"phones can reach port {port}")
+    fix = f"In PowerShell as Administrator: {firewall_fix_command(port)}"
+    if "Public" in profile:
+        fix = "Set this network to Private (Settings > Network & internet), then " + fix[0].lower() + fix[1:]
+    return Check("Firewall", FAIL, f"Windows Firewall blocks phones on port {port}", fix)
+
+
 def check_cameras() -> Check:
     from backend.cameras import list_local_cameras
 
@@ -189,6 +203,9 @@ def run_checks(args) -> list[Check]:
     checks.append(check_port(args.port, "dashboard"))
     if args.phone:
         checks.append(check_port(args.phone_port, "phones, HTTPS"))
+        fw = check_firewall(args.phone_port)
+        if fw:
+            checks.append(fw)
     checks.append(check_network(args.phone))
     if args.cameras:
         checks.append(check_cameras())
