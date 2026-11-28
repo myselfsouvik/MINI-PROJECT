@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import AppSettings, create_app
 from backend.cameras import PushCameraSource
-from backend.phone import ensure_certificate, qr_svg
+from backend.phone import ensure_certificate, firewall_fix_command, firewall_status, qr_svg
 from tests.test_api import wait_for
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -166,3 +166,29 @@ def test_phone_limit(tmp_path, monkeypatch):
             with c.websocket_connect("/ws/phone") as second:
                 msg = second.receive_json()
                 assert msg["type"] == "error" and "phones connected" in msg["message"]
+
+
+@pytest.mark.parametrize("out, expected", [
+    ("allowed\n", (True, "")),
+    ("blocked:Public\n", (False, "Public")),
+    ("", (None, "")),
+])
+def test_firewall_status_reads_powershell_answer(monkeypatch, out, expected):
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out))
+    assert firewall_status(8443) == expected
+
+
+def test_firewall_status_skipped_off_windows(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert firewall_status(8443) == (None, "")
+
+
+def test_firewall_fix_command_is_private_only():
+    cmd = firewall_fix_command(8443)
+    assert "-LocalPort 8443" in cmd and "-Profile Private" in cmd and "Inbound" in cmd
