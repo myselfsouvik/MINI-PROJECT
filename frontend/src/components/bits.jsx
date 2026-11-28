@@ -8,14 +8,14 @@ const ACT_VAR = { RESTING: "var(--rest)", WALKING: "var(--walk)", RUNNING: "var(
 /** A dog on camera right now, as a collar tag. `d` is one dog from the live WebSocket. */
 export function DogTag({ d, camera }) {
   const zone = (d.zones || []).join(", ");
-  const model = d.behaviour && d.behaviour !== d.activity ? `, model says ${String(d.behaviour).toLowerCase()}` : "";
+  const model = d.behaviour && d.behaviour !== d.activity ? ` · model: ${String(d.behaviour).toLowerCase()}` : "";
   const health = sickText(d.health);
   return (
     <li className={`tag ${d.activity}`}>
       <span className="id">#{d.dog_id}</span>
       <span><span className={`act ${d.activity}`}>{ACT_NAME[d.activity] || d.activity}</span>{model}</span>
-      <span className="meta">
-        {duration(d.seconds_visible)} in view{camera ? ` on ${camera}` : ""}, {Math.round(d.confidence * 100)}% sure
+      <span className="meta" title="Time in view · detector confidence">
+        <span className="num">{duration(d.seconds_visible)} · {Math.round(d.confidence * 100)}%</span>{camera ? ` · ${camera}` : ""}
       </span>
       {zone ? <span className="zone">In {zone}</span> : null}
       {health ? <span className={`health ${d.health.level}`} title="From the image classifier. Not a diagnosis.">{health}</span> : null}
@@ -63,7 +63,27 @@ export function ActivitySplit({ seconds, share }) {
   );
 }
 
-/** The live annotated video of one camera, inside the asphalt frame. */
+// Measuring ticks along the frame edges and a faint centre cross, like a viewfinder scale.
+const TICKS = Array.from({ length: 31 }, (_, i) => i);
+function FrameGrid() {
+  return (
+    <svg className="frame-grid" viewBox="0 0 160 90" preserveAspectRatio="none" aria-hidden="true">
+      {TICKS.map((i) => {
+        const x = 5 + (i * 150) / 30;
+        const long = i % 5 === 0 ? 2.2 : 1.1;
+        return <g key={i}><line x1={x} y1="0" x2={x} y2={long} /><line x1={x} y1={90 - long} x2={x} y2="90" /></g>;
+      })}
+      {TICKS.slice(0, 17).map((i) => {
+        const y = 5 + (i * 80) / 16;
+        const long = i % 4 === 0 ? 2.2 : 1.1;
+        return <g key={`y${i}`}><line x1="0" y1={y} x2={long} y2={y} /><line x1={160 - long} y1={y} x2="160" y2={y} /></g>;
+      })}
+      <line className="cross" x1="76" y1="45" x2="84" y2="45" /><line className="cross" x1="80" y1="40.5" x2="80" y2="49.5" />
+    </svg>
+  );
+}
+
+/** The live annotated video of one camera, inside the stage frame. */
 export function LiveFrame({ sourceId, alt = "Live camera with dog boxes", children }) {
   const [failed, setFailed] = useState(null);
   const src = sourceId ? withToken(`/api/sources/${sourceId}/stream.mjpg`) : null;
@@ -73,10 +93,11 @@ export function LiveFrame({ sourceId, alt = "Live camera with dog boxes", childr
         ? <img key={src} src={src} alt={alt} onError={() => setFailed(src)} />
         : (
           <div className="frame-msg">
-            {src ? <><b>The picture stopped.</b><span>The camera may have been unplugged or the video ended.</span></>
-                 : <span>No camera picked.</span>}
+            {src ? <><b>Signal lost</b><span>Camera unplugged or video ended.</span></>
+                 : <span>No camera selected</span>}
           </div>
         )}
+      <FrameGrid />
       {children}
     </div>
   );
@@ -95,10 +116,10 @@ export function EmptyState({ title, children, actions, dark }) {
 /** Live sound of one camera: level meter, barks and a one-minute loudness sparkline. */
 export function SoundPanel({ audio, onCamera }) {
   if (!audio) {
-    return <p className="muted small">No sound on {onCamera ? "this camera" : "it"}. Video files use their sound track; a phone can listen too; the laptop microphone can be turned on in Settings.</p>;
+    return <p className="muted small">No sound{onCamera ? " on this camera" : ""}. Microphone: Settings.</p>;
   }
   const from = SOUND_SOURCE[audio.source] || audio.source;
-  if (audio.status === "no_sound") return <p className="muted small">This video has no sound track.</p>;
+  if (audio.status === "no_sound") return <p className="muted small">No sound track.</p>;
   if (audio.status === "error") return <p className="error small">{audio.error || "The sound can't be read."}</p>;
   const level = audio.level_db;
   const fill = level == null ? 0 : Math.max(0, Math.min(1, (level + 60) / 60));
@@ -123,7 +144,7 @@ export function SoundPanel({ audio, onCamera }) {
         </svg>
       ) : null}
       <p className="muted small">
-        {audio.barks_recent} barks in the last 10 s · {audio.barks_total} in all · from {from}
+        <span className="num">{audio.barks_recent}</span> barks / 10 s · <span className="num">{audio.barks_total}</span> total · {from}
         {audio.status === "starting" ? " (starting…)" : ""}
       </p>
     </div>

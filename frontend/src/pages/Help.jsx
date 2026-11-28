@@ -27,7 +27,7 @@ export default function Help() {
       <section className="sheet help-start">
         <div>
           <h2>New here?</h2>
-          <p className="muted">The guided setup adds a camera, checks a dog is seen and marks a first zone. The tour shows where everything is.</p>
+          <p className="muted">Setup: camera → dog → zone → tour.</p>
         </div>
         <div className="row wrap">
           <Link className="btn primary" to="/welcome?step=tour">Take the tour</Link>
@@ -36,7 +36,7 @@ export default function Help() {
       </section>
 
       <section aria-labelledby="pages-h">
-        <h2 id="pages-h" className="help-h">What each page is for</h2>
+        <h2 id="pages-h" className="help-h">Pages</h2>
         <ul className="page-list">
           {[...TOUR, ...MORE].map((p) => (
             <li key={p.title}>
@@ -48,7 +48,7 @@ export default function Help() {
       </section>
 
       <section className="sheet" aria-labelledby="tips-h">
-        <h2 id="tips-h">When something isn't working</h2>
+        <h2 id="tips-h">Troubleshooting</h2>
         <dl className="tips-list">
           {TIPS.map(([q, a]) => <div key={q}><dt>{q}</dt><dd className="muted">{a}</dd></div>)}
         </dl>

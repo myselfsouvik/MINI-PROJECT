@@ -33,10 +33,8 @@ export default function Live() {
   if (sources && !sources.length) {
     return (
       <section className="stage on-asphalt">
-        <EmptyState dark title="No camera to watch yet"
-          actions={<Link className="btn primary" to="/cameras">Add a camera</Link>}>
-          Add the laptop webcam, a phone, a video file or the demo video. It shows up here.
-        </EmptyState>
+        <EmptyState dark title="No camera connected"
+          actions={<Link className="btn primary" to="/cameras">Add camera</Link>} />
       </section>
     );
   }
@@ -76,7 +74,7 @@ export default function Live() {
           ) : null}
           <ZoneDrawer sourceId={id} drawing={drawing} zoneCount={zones?.length || 0}
             onCancel={() => setDrawing(false)}
-            onSaved={(z) => { setDrawing(false); reload(); setNote({ text: `Saved the zone "${z.name}". You get an alert when a dog walks in.` }); }}
+            onSaved={(z) => { setDrawing(false); reload(); setNote({ text: `Zone "${z.name}" saved.` }); }}
             overlay={recording ? <div className="rec-badge"><i />Recording {duration(recording.seconds)}</div> : null} />
           {!drawing ? (
             <div className="stage-foot">
@@ -84,11 +82,11 @@ export default function Live() {
                 <span><b>{l ? l.dogs.length : "–"}</b>dogs</span>
                 <span><b>{l ? l.people : "–"}</b>people</span>
                 {l?.not_dogs?.length ? <span title="Hidden by the not-a-dog filter"><b>{l.not_dogs.length}</b>not dogs</span> : null}
-                <span><b>{l ? l.inference_fps : "–"}</b>detections per second</span>
-                <span><b>{l ? l.camera_fps : "–"}</b>camera frames per second</span>
+                <span title="Detections per second"><b>{l ? l.inference_fps : "–"}</b>det / s</span>
+                <span title="Camera frames per second"><b>{l ? l.camera_fps : "–"}</b>fps</span>
               </div>
               <div className="row">
-                <button className="btn primary small" onClick={() => { setNote(null); setDrawing(true); }} disabled={!id}>Draw a zone</button>
+                <button className="btn primary small" onClick={() => { setNote(null); setDrawing(true); }} disabled={!id}>Draw zone</button>
                 <button className="btn quiet small" onClick={toggleRecording} disabled={!id || recBusy}
                         title="Saves the clean camera video, for training clips or the report">
                   {recording ? "Stop recording" : "Record"}
@@ -96,7 +94,7 @@ export default function Live() {
               </div>
             </div>
           ) : null}
-          {l?.error ? <p className="small" style={{ color: "#FF9A80", marginTop: 8 }}>{l.error}</p> : null}
+          {l?.error ? <p className="stage-err">{l.error}</p> : null}
           {note ? (
             <p className={`stage-note${note.error ? " bad" : ""}`} role="status">
               {note.text} {note.href ? <a href={note.href}>{note.link}</a> : null}
@@ -107,9 +105,9 @@ export default function Live() {
 
       <div className="rail">
         <section className="sheet">
-          <div className="sheet-head"><h2>On this camera now</h2></div>
+          <div className="sheet-head"><h2>In view</h2><span className="num small muted">{l?.dogs?.length || 0}</span></div>
           <ul className="tags">
-            {l?.dogs?.length ? l.dogs.map((d) => <DogTag key={d.dog_id} d={d} />) : <li className="muted">No dogs in view right now.</li>}
+            {l?.dogs?.length ? l.dogs.map((d) => <DogTag key={d.dog_id} d={d} />) : <li className="muted small">No dogs in view.</li>}
           </ul>
         </section>
 
@@ -125,26 +123,26 @@ export default function Live() {
             <ul className="file-list">
               {zones.map((z) => (
                 <li key={z.id}>
-                  <span><b>{z.name}</b> <span className="muted small">{z.points.length} corners</span></span>
+                  <span><b>{z.name}</b> <span className="muted small num">{z.points.length} pts</span></span>
                   <button className="btn danger small" onClick={() => { if (confirm(`Delete the zone "${z.name}"?`)) remove(z.id); }}>Delete</button>
                 </li>
               ))}
             </ul>
           ) : (
             <p className="muted small">
-              {zones ? "No zones yet. Use Draw a zone to mark a school gate or a shop front. You get an alert when a dog walks in." : "Loading…"}
+              {zones ? "No zones. Draw one to get alerts." : "Loading…"}
             </p>
           )}
         </section>
 
         <section className="sheet">
-          <div className="sheet-head"><h2>What happened here</h2><Link to="/alerts">All alerts</Link></div>
+          <div className="sheet-head"><h2>Event log</h2><Link to="/alerts">Alerts →</Link></div>
           <ul className="feed">
             {camEvents.length ? camEvents.map((e) => (
               <li key={e.id} className={isAlert(e) ? "is-alert" : ""}>
                 <time>{clock(e.ts)}</time><span>{e.message}</span>
               </li>
-            )) : <li className="muted small">{events.loading ? "Loading…" : "Nothing has happened on this camera yet."}</li>}
+            )) : <li className="muted small">{events.loading ? "Loading…" : "No events yet."}</li>}
           </ul>
         </section>
       </div>
