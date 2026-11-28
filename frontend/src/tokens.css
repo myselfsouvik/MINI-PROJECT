@@ -23,6 +23,8 @@
   --rest: #2F76C4;
   --walk: #2F8F55;
   --run: #D5422A;
+  --sick: #B25412;        /* image classifier: "looks sick?" */
+  --sick-ink: #FFFFFF;
 
   --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --body: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
@@ -49,6 +51,8 @@
     --ok: #5FD08A;
     --alert: #FF8466;
     --alert-soft: #3A1F18;
+    --sick: #F0954A;
+    --sick-ink: #1E1A0C;
     color-scheme: dark;
   }
 }

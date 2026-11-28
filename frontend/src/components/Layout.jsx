@@ -15,6 +15,7 @@ export const NAV = [
   ] },
   { group: "Understand", items: [
     { to: "/dogs", label: "Dogs", icon: "dogs" },
+    { to: "/check", label: "Check a photo", icon: "check" },
     { to: "/activity", label: "Activity", icon: "activity" },
     { to: "/bites", label: "Bites data", icon: "bites" },
   ] },
@@ -26,7 +27,7 @@ export const NAV = [
 
 const TITLES = {
   "/": "Overview", "/live": "Live", "/alerts": "Alerts", "/dogs": "Dogs", "/activity": "Activity",
-  "/bites": "Bites data", "/cameras": "Cameras", "/settings": "Settings", "/help": "Help",
+  "/bites": "Bites data", "/check": "Check a photo", "/cameras": "Cameras", "/settings": "Settings", "/help": "Help",
 };
 
 export function pageTitle(pathname) {

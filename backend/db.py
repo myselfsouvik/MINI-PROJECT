@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS dogs (
     resting_s       REAL    NOT NULL DEFAULT 0,
     walking_s       REAL    NOT NULL DEFAULT 0,
     running_s       REAL    NOT NULL DEFAULT 0,
-    max_speed       REAL    NOT NULL DEFAULT 0
+    max_speed       REAL    NOT NULL DEFAULT 0,
+    not_dog         INTEGER NOT NULL DEFAULT 0,  -- 1 = the image check found it isn't a dog
+    sick_score      REAL,                        -- image classifier's average "sick" score (0..1)
+    health_checks   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS observations (
@@ -90,6 +93,12 @@ class Database:
             cols = {r[1] for r in self._conn.execute("PRAGMA table_info(events)")}
             if "clip" not in cols:
                 self._conn.execute("ALTER TABLE events ADD COLUMN clip TEXT")
+            # ... and before the image classifier existed.
+            dog_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(dogs)")}
+            for name, decl in (("not_dog", "INTEGER NOT NULL DEFAULT 0"), ("sick_score", "REAL"),
+                               ("health_checks", "INTEGER NOT NULL DEFAULT 0")):
+                if name not in dog_cols:
+                    self._conn.execute(f"ALTER TABLE dogs ADD COLUMN {name} {decl}")
             self._conn.commit()
 
     def close(self) -> None:
@@ -118,7 +127,8 @@ class Database:
         )
 
     def update_dog(self, dog_id: int, *, last_seen: float, seconds_in: dict, max_speed: float,
-                   best_confidence: float | None = None, snapshot: str | None = None) -> None:
+                   best_confidence: float | None = None, snapshot: str | None = None,
+                   sick_score: float | None = None, health_checks: int | None = None) -> None:
         sets = ["last_seen = ?", "resting_s = ?", "walking_s = ?", "running_s = ?",
                 "max_speed = MAX(max_speed, ?)"]
         params: list = [last_seen, seconds_in["RESTING"], seconds_in["WALKING"],
@@ -129,8 +139,21 @@ class Database:
         if snapshot is not None:
             sets.append("snapshot = ?")
             params.append(snapshot)
+        if sick_score is not None:
+            sets.append("sick_score = ?")
+            params.append(sick_score)
+        if health_checks is not None:
+            sets.append("health_checks = ?")
+            params.append(health_checks)
         params.append(dog_id)
         self._write(f"UPDATE dogs SET {', '.join(sets)} WHERE id = ?", tuple(params))
+
+    def set_not_dog(self, dog_id: int, not_dog: bool) -> None:
+        self._write("UPDATE dogs SET not_dog = ? WHERE id = ?", (int(bool(not_dog)), dog_id))
+
+    def delete_dog(self, dog_id: int) -> None:
+        """Remove a dog and its positions (used when it turns out not to be a dog)."""
+        self._write("DELETE FROM dogs WHERE id = ?", (dog_id,))
 
     def get_dog(self, dog_id: int) -> dict | None:
         rows = self._read("SELECT * FROM dogs WHERE id = ?", (dog_id,))
@@ -142,14 +165,19 @@ class Database:
         "fastest": "max_speed DESC",
         "active": "(walking_s + running_s) DESC",
         "oldest": "first_seen ASC",
+        "sickest": "COALESCE(sick_score, -1) DESC",
     }
 
     def list_dogs(self, limit: int = 100, source_id: str | None = None,
-                  min_seconds: float = 0.0, sort: str = "recent", since: float = 0.0) -> list[dict]:
+                  min_seconds: float = 0.0, sort: str = "recent", since: float = 0.0,
+                  include_not_dogs: bool = False) -> list[dict]:
         if sort not in self.DOG_ORDER:
             raise ValueError(f"sort must be one of {list(self.DOG_ORDER)}")
         sql = "SELECT * FROM dogs WHERE (last_seen - first_seen) >= ? AND last_seen >= ?"
         params: list = [min_seconds, since]
+        if not include_not_dogs:
+            sql += " AND not_dog = 0"
+
         if source_id:
             sql += " AND source_id = ?"
             params.append(source_id)

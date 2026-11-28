@@ -1,0 +1,63 @@
+{
+  "classes": [
+    "healthy",
+    "sick",
+    "not_dog"
+  ],
+  "trained": "2026-11-28 23:25",
+  "photos": {
+    "healthy": 10,
+    "sick": 12,
+    "not_dog": 12
+  },
+  "model": "MobileNetV2 (ImageNet) + our trained last layer",
+  "metrics": {
+    "method": "5-fold stratified cross-validation (each photo predicted by a model that never saw it)",
+    "accuracy": 0.8235,
+    "macro_f1": 0.8237,
+    "per_class": {
+      "healthy": {
+        "precision": 0.7273,
+        "recall": 0.8,
+        "f1": 0.7619,
+        "support": 10
+      },
+      "sick": {
+        "precision": 0.7692,
+        "recall": 0.8333,
+        "f1": 0.8,
+        "support": 12
+      },
+      "not_dog": {
+        "precision": 1.0,
+        "recall": 0.8333,
+        "f1": 0.9091,
+        "support": 12
+      }
+    },
+    "labels": [
+      "healthy",
+      "sick",
+      "not_dog"
+    ],
+    "confusion_matrix": [
+      [
+        8,
+        2,
+        0
+      ],
+      [
+        2,
+        10,
+        0
+      ],
+      [
+        1,
+        1,
+        10
+      ]
+    ],
+    "folds": 5
+  },
+  "note": "Scores how much a photo looks like the training photos of sick dogs. Not a diagnosis."
+}

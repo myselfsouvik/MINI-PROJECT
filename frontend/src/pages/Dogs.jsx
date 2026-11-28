@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { usePoll } from "../hooks/live.jsx";
 import { withToken } from "../lib/api.js";
-import { ACT_NAME, ago, duration, plural } from "../lib/format.js";
+import { ACT_NAME, ago, duration, pct, plural } from "../lib/format.js";
 
 // Every dog the cameras followed, as photo cards. A card opens the dog's own page.
 
 const SORTS = [
-  ["recent", "Most recent"], ["longest", "Longest stay"], ["active", "Most active"], ["fastest", "Fastest"],
+  ["recent", "Most recent"], ["longest", "Longest stay"], ["active", "Most active"], ["fastest", "Fastest"], ["sickest", "Looks sickest"],
 ];
 const PERIODS = [["1440", "Today"], ["10080", "Last 7 days"], ["", "All time"]];
 const PAGE = 48;
@@ -24,6 +24,8 @@ export function DogCard({ d }) {
         <span className="cap">
           <b>#{d.id}</b>
           {d.main_activity ? <span className={`act ${d.main_activity}`}>{ACT_NAME[d.main_activity]}</span> : null}
+          {d.sick_score != null && d.sick_score >= 0.4 && d.health_checks >= 3
+            ? <span className="sick-badge" title="Image classifier score. Not a diagnosis.">sick? {pct(d.sick_score)}</span> : null}
         </span>
         <span className="meta">{duration(d.seconds_visible)} in view, {ago(d.last_seen)}</span>
       </Link>

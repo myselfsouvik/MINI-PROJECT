@@ -11,6 +11,8 @@ const HELP = {
   zone_entered: "A dog walked into a zone you marked on the Live page.",
   dog_running_at_person: "A running dog was heading towards a person.",
   dog_pack: "Several dogs were close together.",
+  possible_illness: "The image classifier kept scoring a dog as sick. Have a look; it is not a diagnosis.",
+  barking: "Repeated loud barks on the camera's sound while a dog was in view.",
 };
 
 function AlertCard({ a, camera }) {

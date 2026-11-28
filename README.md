@@ -10,6 +10,8 @@ A computer-vision mini project that watches street dogs through any camera (lapt
 - **Live detection and tracking**: a box and a number on every dog, a motion trail, dog and person counts.
 - **Behaviour**: resting / walking / running from speed measured in dog-body-heights per second (works at any camera distance), smoothed so labels don't flicker. A trained classifier can replace the rule.
 - **Alerts with photo and video clip**: a dog entering a zone you draw (e.g. a school gate), a dog running towards a person, 3+ dogs together.
+- **Image classifier (healthy / looks sick / not a dog)**: a MobileNetV2 with our trained last layer checks each dog a few times and averages the answers. It drops cats, goats and cows the detector mistakes for dogs, and gives each dog a "looks sick?" score (a screening hint, not a diagnosis). **Check a photo** runs it on any single photo.
+- **Sound**: loudness and barking from a video's sound track, a phone's microphone or the laptop microphone, with a barking alert (repeated loud bursts while a dog is in view). Only loudness numbers are kept.
 - **Dog profiles**: every dog's photo, path on the camera picture, time spent per activity and its events.
 - **Analytics**: activity split, heat map of where dogs spend time, speed chart.
 - **Bites data insights**: charts by month, breed, body part, weekday, vaccination and rabies result.
@@ -143,8 +145,10 @@ python -m pytest tests -q
 2. **Detection and tracking**: YOLO11-nano finds dogs (and people, for alerts); ByteTrack keeps the same number on a dog from frame to frame.
 3. **Speed**: how far the centre of the box moved, divided by the box height and the time between frames, gives **dog-body-heights per second**, averaged over about a second.
 4. **Activity**: under 0.25 is resting, under 1.5 is walking, anything faster is running. If a trained behaviour classifier is in `models/`, it is used instead.
-5. **Alerts**: zone, running towards a person, and pack rules run on every frame; each alert saves a photo and a short clip.
-6. **Storage**: dogs, one position per dog per second, and events go into SQLite; the dashboard reads them through the API and a live WebSocket.
+5. **Image classifier**: each new dog is checked every 0.5 s for its first 3 s, then every 2 s. The last 8 answers are averaged; a track that is mostly "not a dog" (or that the detector also calls a cat, cow, ...) is hidden and not stored.
+6. **Sound**: the sound is cut into 0.25 s windows; a window 12 dB above the usual quiet level of the place is loud, and a quiet-to-loud change is one bark. 4 barks in 10 s with a dog in view raise a barking alert.
+7. **Alerts**: zone, running towards a person, pack, barking and (off by default) looks-sick rules; each alert saves a photo and a short clip.
+8. **Storage**: dogs, one position per dog per second, and events go into SQLite; the dashboard reads them through the API and a live WebSocket.
 
 The original prototype scripts in `legacy/` work the old way (pixels per second, LOW / NORMAL / HIGH) and are kept for reference.
 
@@ -156,6 +160,8 @@ The original prototype scripts in `legacy/` work the old way (pixels per second,
 
 - The detector is the stock pre-trained model; it has not been fine-tuned on our own street footage yet.
 - The behaviour classifier is built but not trained yet, so activity comes from speed.
+- The image classifier is trained on only 34 photos (10 healthy, 12 sick, 12 not a dog; cross-validated accuracy 82%). Its "looks sick" score is a demo until we collect 50+ photos per class, so the illness alert is off by default.
+- Barking is a loudness rule: shouts, horns and claps near a dog can count as barks.
 - A dog that leaves the picture and comes back gets a new number.
 - The rabies data has 1 positive case out of 59, so it can't train a classifier; the Insights charts use all 7,029 dog-bite records instead.
 

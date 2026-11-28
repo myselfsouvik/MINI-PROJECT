@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, dayTime, duration, isAlert, pct, plural } from "../lib/format.js";
+import { ago, dayTime, duration, isAlert, pct, plural, sickText } from "../lib/format.js";
 
 describe("formatting", () => {
   it("durations", () => {
@@ -29,5 +29,16 @@ describe("formatting", () => {
     expect(plural(1, "dog")).toBe("1 dog");
     expect(plural(3, "dog")).toBe("3 dogs");
     expect(pct(0.456)).toBe("46%");
+  });
+});
+
+describe("sickText", () => {
+  it("says nothing until the classifier has checked enough", () => {
+    expect(sickText(null)).toBe(null);
+    expect(sickText({ level: null, sick: 0.9 })).toBe(null);
+  });
+  it("shows a percentage for medium and high, and healthy for low", () => {
+    expect(sickText({ level: "high", sick: 0.823 })).toBe("Looks sick? 82%");
+    expect(sickText({ level: "low", sick: 0.1 })).toBe("Looks healthy");
   });
 });

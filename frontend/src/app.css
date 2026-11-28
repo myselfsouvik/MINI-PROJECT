@@ -123,6 +123,9 @@ input[type=text], input[type=number], input:not([type]), select {
 .tag.RESTING { border-left-color: var(--rest); } .tag.WALKING { border-left-color: var(--walk); } .tag.RUNNING { border-left-color: var(--run); }
 .tag .id { font: 800 26px/1 var(--display); grid-row: 1 / span 3; }
 .tag .meta { color: var(--muted); font-size: 13px; }
+.tag .health { justify-self: start; font-size: 13px; border-radius: 99px; padding: 1px 9px; margin-top: 3px;
+               border: 1px solid var(--line); color: var(--muted); }
+.tag .health.medium, .tag .health.high { background: var(--sick); border-color: var(--sick); color: var(--sick-ink); }
 .tag .zone { justify-self: start; font-size: 13px; background: var(--marigold); color: #2A2100; border-radius: 99px; padding: 1px 9px; margin-top: 3px; }
 .act { font-weight: 700; }
 .act.RESTING { color: var(--rest); } .act.WALKING { color: var(--walk); } .act.RUNNING { color: var(--run); }
@@ -292,6 +295,8 @@ code { font-size: 13px; overflow-wrap: anywhere; }
   background: var(--sheet); border: 1px solid var(--line); border-left: 6px solid var(--alert); }
 .alert-card.zone_entered { border-left-color: var(--marigold); }
 .alert-card.dog_pack { border-left-color: var(--rest); }
+.alert-card.possible_illness { border-left-color: var(--sick); }
+.alert-card.barking { border-left-color: var(--walk); }
 .alert-media { aspect-ratio: 16 / 10; border-radius: 9px; overflow: hidden; background: var(--sheet-2); }
 .alert-media img, .alert-media video { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
 .alert-media video { object-fit: contain; }
@@ -473,3 +478,48 @@ code { font-size: 13px; overflow-wrap: anywhere; }
 }
 .offline { margin: 16px 28px 0; padding: 10px 14px; border-radius: var(--r-control); background: var(--alert-soft); color: var(--ink); font-size: 14px; }
 @media (max-width: 860px) { .offline { margin: 12px 16px 0; } }
+
+/* Sound panel (Live page) */
+.sound { display: grid; gap: 6px; }
+.sound-row { display: flex; align-items: center; gap: 10px; }
+.meter { flex: 1; height: 10px; border-radius: 5px; background: var(--line, #ddd); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--walk); transition: width .2s; }
+.meter.loud i { background: var(--sick); }
+.loud-tag { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; background: var(--sick); color: var(--sick-ink); }
+.spark { width: 100%; height: 36px; color: var(--walk); }
+
+/* Image classifier (Settings) */
+.warn { color: var(--sick); }
+.confusion { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.confusion caption { caption-side: bottom; text-align: left; padding-top: 4px; }
+.confusion th, .confusion td { padding: 3px 9px; border: 1px solid var(--line); text-align: center; font-weight: 400; }
+.confusion thead th, .confusion tbody th { font-weight: 600; }
+.confusion td.hit { font-weight: 700; color: var(--walk); }
+.confusion td.miss { color: var(--run); }
+
+/* Sick badge on dog cards */
+.sick-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--sick); color: var(--sick-ink); }
+
+/* Check a photo */
+.check-page { display: grid; gap: 16px; }
+.drop { position: relative; display: grid; place-items: center; min-height: 110px; margin-top: 10px; border: 2px dashed var(--line); border-radius: 10px; cursor: pointer; text-align: center; padding: 12px; }
+.drop:hover, .drop:focus-within { border-color: var(--walk); }
+.drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.check-result { display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+@media (max-width: 860px) { .check-result { grid-template-columns: 1fr; } }
+.check-pic { position: relative; line-height: 0; }
+.check-pic img { width: 100%; height: auto; border-radius: 8px; }
+.check-box { position: absolute; border: 3px solid var(--walk); border-radius: 4px; line-height: 1; }
+.check-box.sick { border-color: var(--sick); }
+.check-box.not_dog { border-color: #8A948D; border-style: dashed; }
+.check-box b { position: absolute; top: -3px; left: -3px; padding: 2px 6px; font-size: 12px; color: #fff; background: #232B27; }
+.check-list { display: grid; gap: 14px; padding-left: 0; list-style: none; }
+.verdict { font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 4px; background: var(--walk); color: #fff; }
+.verdict.sick { background: var(--sick); color: var(--sick-ink); }
+.verdict.not_dog { background: #6B746E; }
+.bars { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.bars li { display: grid; grid-template-columns: 6.5em 1fr 3em; align-items: center; gap: 8px; font-size: 13px; }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--walk); }
+.bar i.sick { background: var(--sick); }
+.bar i.not_dog { background: #8A948D; }

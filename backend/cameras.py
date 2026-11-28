@@ -171,6 +171,7 @@ class CameraSource:
         self._thread: threading.Thread | None = None
         self._finished = False
         self._listeners: list = []
+        self._position: float | None = None    # video files: seconds into the file
 
     # -- public API ----------------------------------------------------------
 
@@ -216,6 +217,11 @@ class CameraSource:
     def frame_id(self) -> int:
         """Increases by one for every new frame. Use it to skip frames you've seen."""
         return self._frame_id
+
+    @property
+    def position(self) -> float | None:
+        """Video files: how far into the file the newest frame is, in seconds. None otherwise."""
+        return self._position
 
     @property
     def finished(self) -> bool:
@@ -311,6 +317,8 @@ class CameraSource:
                 continue
 
             failed = 0
+            if self.kind == "file":
+                self._position = self._cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
             self._publish(frame)
 
             if frame_gap:
@@ -392,6 +400,7 @@ class PushCameraSource(CameraSource):
         self._finished = False
         self._connected = False
         self._listeners = []
+        self._position = None
 
     def start(self, timeout: float = 0.0) -> "PushCameraSource":
         self._connected = True

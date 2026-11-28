@@ -114,6 +114,74 @@ function Detection({ s, save }) {
   );
 }
 
+function ImageClassifier({ s, save }) {
+  const [c, setC] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api("/api/models").then((m) => setC(m.classifier)).catch((e) => setMsg(e.message));
+  useEffect(() => { load(); }, []);
+  const reload = async () => {
+    setBusy(true);
+    try { await api("/api/models/classifier/reload", { method: "POST" }); setMsg("Image classifier loaded again."); }
+    catch (e) { setMsg(e.message); }
+    await load(); setBusy(false);
+  };
+  const m = c?.metrics;
+  const loaded = !!c?.loaded;
+  return (
+    <Section title="Image classifier" note="A small model that looks at each dog's photo: healthy, looks sick, or not a dog at all.">
+      {c && !loaded ? <p className="small muted">Not trained yet. Run <code>python -m training.classifier.train</code>, then load it below.</p> : null}
+      {c && loaded && !c.enough_photos ? (
+        <p className="small warn" role="note">Trained on only {c.photos ? Object.values(c.photos).reduce((a, b) => a + b, 0) : "a few"} photos
+          (needs {c.min_photos_per_class}+ per class). Treat its "looks sick" scores as a demo, not a finding.</p>
+      ) : null}
+      <Toggle label="Use the image classifier" hint="Checks each dog a few times and averages the answers."
+        checked={s.use_classifier && loaded} disabled={!loaded} onChange={(v) => save({ use_classifier: v })} />
+      <Toggle label="Hide things that are not dogs" hint="Cats, goats, cows… the detector sometimes calls them dogs. They are not counted or stored."
+        checked={s.filter_not_dogs} onChange={(v) => save({ filter_not_dogs: v })} />
+      <Toggle label='Alert when a dog looks sick' hint="Only after many checks agree. It is not a diagnosis."
+        checked={s.alert_illness} disabled={!loaded || !s.use_classifier} onChange={(v) => save({ alert_illness: v })} />
+      {m ? (
+        <div className="small">
+          <p className="muted">Trained {c.trained} on {Object.entries(c.photos || {}).map(([k, v]) => `${v} ${k.replace("_", " ")}`).join(", ")} photos.
+            {" "}{m.folds}-fold cross-validation: accuracy <b>{Math.round(m.accuracy * 100)}%</b>, macro F1 <b>{m.macro_f1.toFixed(2)}</b>.</p>
+          <table className="confusion">
+            <caption className="muted">Rows: true class. Columns: what the model said.</caption>
+            <thead><tr><th />{m.labels.map((l) => <th key={l} scope="col">{l.replace("_", " ")}</th>)}</tr></thead>
+            <tbody>{m.confusion_matrix.map((row, i) => (
+              <tr key={m.labels[i]}><th scope="row">{m.labels[i].replace("_", " ")}</th>
+                {row.map((v, j) => <td key={j} className={i === j ? "hit" : v ? "miss" : ""}>{v}</td>)}</tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : null}
+      {c?.exists ? <p><button className="btn quiet small" onClick={reload} disabled={busy}>Load the classifier again</button>
+        <span className="small muted"> after training a new one</span></p> : null}
+      {msg ? <p className="small" role="status">{msg}</p> : null}
+    </Section>
+  );
+}
+
+function Sound({ s, save }) {
+  const mic = s.microphone || {};
+  return (
+    <Section title="Sound" note="How loud it is around each camera, and barking. Only loudness numbers are kept, never the sound itself.">
+      <Toggle label="Listen to video files" hint="Uses the sound track of video files and the demo."
+        checked={s.use_sound} onChange={(v) => save({ use_sound: v })} />
+      <Toggle label="Use this computer's microphone" hint={mic.error ? mic.error
+          : mic.in_use ? `Listening for ${mic.camera}.` : "Given to the first webcam. Phones have their own switch on the phone page."}
+        checked={s.use_microphone} onChange={(v) => save({ use_microphone: v })} />
+      <Toggle label="Alert on barking" hint="Repeated loud bursts while a dog is in view."
+        checked={s.alert_barking} onChange={(v) => save({ alert_barking: v })} />
+      <div className={`setting${s.alert_barking ? "" : " off"}`}>
+        <label htmlFor="barks"><b>Barks in 10 seconds</b><span className="small muted">How many make a barking alert.</span></label>
+        <input id="barks" type="number" min="2" max="20" value={s.bark_count} disabled={!s.alert_barking} style={{ width: "5em" }}
+          onChange={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 2 && n <= 20) save({ bark_count: n }); }} />
+      </div>
+    </Section>
+  );
+}
+
 function Storage() {
   const [st, setSt] = useState(null);
   const [days, setDays] = useState(30);
@@ -209,6 +277,10 @@ export default function Settings() {
         </Section>
 
         <Detection s={s} save={save} />
+
+        <ImageClassifier s={s} save={save} />
+
+        <Sound s={s} save={save} />
 
         <Section title="Live picture" note="What is drawn on top of the video.">
           <Toggle label="Boxes around people" checked={s.draw_people} onChange={(v) => save({ draw_people: v })} />

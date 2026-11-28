@@ -36,11 +36,14 @@ Main endpoints (all JSON unless noted)
     POST   /api/sources/{id}/recording        start recording a camera   DELETE = stop, GET = status
     GET    /api/models   POST /api/models/select   which model is loaded, switch model
     POST   /api/models/behaviour/reload       load a newly trained behaviour classifier
+    POST   /api/models/classifier/reload      load a newly trained image classifier (healthy / sick / not_dog)
+    POST   /api/check-photo                   one photo (request body): is it a dog, does it look sick?
     GET    /api/settings  PATCH /api/settings detection confidence etc.
     WS     /ws/live                           pushes live status + new events twice a second
     GET    /api/phone-link                    link + QR code for phones (server started with --phone)
     GET    /api/phone-link/qr.svg
-    WS     /ws/phone                          a phone's browser sends JPEG frames here (page: /phone)
+    WS     /ws/phone                          a phone's browser sends JPEG frames here (page: /phone),
+                                              and optionally sound levels as {"type": "audio", "windows": [[dB, zcr], ...]}
     GET    /media/...                         saved dog snapshots
 
 Access: requests from this computer are always allowed. Other devices must
@@ -71,6 +74,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.alerts import ALERT_TYPES
+from backend.audio import MicAudio, PushAudio
+from backend.classifier import DogClassifier
 from backend.cameras import PHONE_APPS, CameraSource, PushCameraSource, list_local_cameras, phone_url
 from backend.phone import lan_ips, qr_svg
 from backend.db import Database
@@ -78,7 +83,8 @@ from backend.features import BehaviourModel
 from backend.housekeeping import MIN_DAYS, AutoCleaner, cleanup as clean_storage, usage as storage_usage
 from backend.insights import InsightsCache
 from backend.report import build_report
-from backend.pipeline import Pipeline, PipelineSettings, class_ids
+from backend.health import overlapping_animal
+from backend.pipeline import Pipeline, PipelineSettings, class_ids, other_animal_ids
 from backend.security import check_source, is_local_client, token_ok
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,6 +117,11 @@ class AppSettings:
     frontend_dir: str = str(ROOT / "frontend" / "dist")
     # Trained behaviour classifier; used if the file exists (see training/behaviour).
     behaviour_model_path: str = str(ROOT / "models" / "behaviour.joblib")
+    # Trained image classifier (healthy / sick / not_dog); used if the file exists (see training/classifier).
+    classifier_path: str = str(ROOT / "models" / "dog_classifier.pt")
+    # Listen to this computer's microphone on the first webcam (barking). Off until switched on.
+    use_microphone: bool = False
+    microphone_device: int | str | None = None
     # Animal-bites dataset for the Insights page.
     bites_csv: str = str(ROOT / "data" / "tabular" / "Health_AnimalBites.csv")
     # Delete dogs, positions, events and their photos/clips older than this many
@@ -129,6 +140,8 @@ MAX_PHONES = 4
 VIDEO_TYPES = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 MODEL_TYPES = {".pt", ".onnx"}
 MAX_UPLOAD_MB = 500
+MAX_PHOTO_MB = 15
+MIN_PHOTOS_PER_CLASS = 50     # image classifier: fewer photos than this per class = unreliable scores
 
 
 # ----------------------------------------------------------------------------
@@ -161,6 +174,13 @@ class SettingsPatch(BaseModel):
     pack_size: int | None = Field(None, ge=2, le=20)
     use_behaviour_model: bool | None = None
     alert_clips: bool | None = None
+    use_classifier: bool | None = None
+    filter_not_dogs: bool | None = None
+    alert_illness: bool | None = None
+    use_sound: bool | None = None
+    use_microphone: bool | None = None
+    alert_barking: bool | None = None
+    bark_count: int | None = Field(None, ge=2, le=20)
 
 
 class Cleanup(BaseModel):
@@ -198,7 +218,10 @@ class SourceManager:
         self.pipeline_settings = PipelineSettings(
             model_path=settings.model_path, confidence=settings.confidence, max_fps=settings.max_fps,
             imgsz=settings.imgsz,
-            behaviour_model=BehaviourModel.load_if_exists(settings.behaviour_model_path))
+            behaviour_model=BehaviourModel.load_if_exists(settings.behaviour_model_path),
+            classifier=DogClassifier.load_if_exists(settings.classifier_path))
+        self.use_microphone = settings.use_microphone
+        self.microphone_error = ""
         self.pipelines: dict[str, Pipeline] = {}
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -226,6 +249,7 @@ class SourceManager:
         with self._lock:
             self.pipelines[source_id] = pipe
         self.db.add_event(source_id, "source_added", f"Started watching {cam.name}")
+        self.assign_microphone()
         return source_id
 
     def get(self, source_id: str) -> Pipeline:
@@ -241,6 +265,37 @@ class SourceManager:
             raise HTTPException(404, f"No source {source_id!r}")
         pipe.stop()
         self.db.add_event(source_id, "source_removed", f"Stopped watching {pipe.camera.name}")
+        self.assign_microphone()
+
+    def assign_microphone(self) -> None:
+        """The computer's microphone belongs to the first webcam being watched (when switched on)."""
+        with self._lock:
+            pipes = list(self.pipelines.values())
+        holder = next((p for p in pipes if p.audio_kind == "microphone"), None)
+        webcams = [p for p in pipes if p.camera.kind == "webcam"]
+        if not self.use_microphone or not webcams:
+            if holder is not None:
+                holder.detach_audio()
+            return
+        if holder is not None and holder in webcams:
+            return
+        mic = MicAudio(self.settings.microphone_device)
+        self.microphone_error = mic.error
+        if mic.status == "error":
+            mic.close()
+            return
+        webcams[0].attach_audio(mic)
+
+    def set_file_sound(self, on: bool) -> None:
+        """Switch listening to video files' sound tracks on or off for the running cameras."""
+        from backend.audio import FileAudio
+        for pipe in list(self.pipelines.values()):
+            if pipe.camera.kind != "file":
+                continue
+            if on and pipe.audio is None:
+                pipe.attach_audio(FileAudio(str(pipe.camera.value), lambda c=pipe.camera: c.position))
+            elif not on and pipe.audio_kind == "video":
+                pipe.detach_audio()
 
     def describe(self, source_id: str) -> dict:
         pipe = self.get(source_id)
@@ -253,6 +308,7 @@ class SourceManager:
             "inference_fps": live["inference_fps"],
             "dogs_visible": len(live["dogs"]),
             "people_visible": live["people"],
+            "sound": (live["audio"] or {}).get("source") or pipe.audio_kind,
             "stream_url": f"/api/sources/{source_id}/stream.mjpg",
             "recording": pipe.recording_status(),
         }
@@ -393,6 +449,23 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
         return Response(qr_svg(links[index]), media_type="image/svg+xml",
                         headers={"Cache-Control": "no-store"})
 
+    def handle_phone_text(sid: str, text: str | None) -> None:
+        """{"type": "audio", "windows": [[level_db, zcr], ...]}: the phone's microphone, measured on the phone."""
+        if not text or len(text) > 20_000:
+            return
+        try:
+            msg = json.loads(text)
+        except ValueError:
+            return
+        pipe = manager.pipelines.get(sid)
+        if pipe is None or not isinstance(msg, dict) or msg.get("type") != "audio":
+            return
+        if pipe.audio_kind != "phone":
+            pipe.attach_audio(PushAudio())
+        monitor, windows = pipe.audio, msg.get("windows")
+        if monitor is not None and isinstance(windows, list) and isinstance(monitor.source, PushAudio):
+            monitor.source.push(windows[:40])
+
     @app.websocket("/ws/phone")
     async def ws_phone(ws: WebSocket):
         """
@@ -430,7 +503,8 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
                     break
                 data = msg.get("bytes")
                 if data is None:
-                    continue                     # text messages (pings) are ignored
+                    handle_phone_text(sid, msg.get("text"))   # sound levels; anything else (pings) is ignored
+                    continue
                 ok = cam.push_jpeg(data)
                 live = manager.pipelines[sid].snapshot_live() if sid in manager.pipelines else {}
                 await ws.send_json({
@@ -438,6 +512,8 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
                     "dogs": [{"dog_id": d["dog_id"], "activity": d["activity"]} for d in live.get("dogs", [])],
                     "people": live.get("people", 0),
                     "detector_fps": live.get("inference_fps", 0),
+                    "sound_db": (live.get("audio") or {}).get("level_db"),
+                    "loud": (live.get("audio") or {}).get("loud", False),
                 })
         except (WebSocketDisconnect, RuntimeError):
             pass
@@ -498,12 +574,31 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
                 "pack_size": ps.alerts.pack_size,
                 "use_behaviour_model": ps.use_behaviour_model,
                 "alert_clips": ps.alert_clips,
-                "behaviour_model_loaded": ps.behaviour_model is not None}
+                "behaviour_model_loaded": ps.behaviour_model is not None,
+                "use_classifier": ps.use_classifier, "filter_not_dogs": ps.filter_not_dogs,
+                "alert_illness": ps.alerts.illness,
+                "classifier_loaded": ps.classifier is not None,
+                "use_sound": ps.use_sound, "use_microphone": manager.use_microphone,
+                "alert_barking": ps.alerts.barking, "bark_count": ps.bark_count,
+                "microphone": microphone_info()}
+
+    def microphone_info() -> dict:
+        holder = next((p for p in manager.pipelines.values() if p.audio_kind == "microphone"), None)
+        return {"in_use": holder is not None,
+                "camera": holder.camera.name if holder else None,
+                "error": manager.microphone_error or None}
 
     @app.patch("/api/settings")
     def patch_settings(body: SettingsPatch):
         ps = manager.pipeline_settings
-        for key, value in body.model_dump(exclude_none=True).items():
+        changes = body.model_dump(exclude_none=True)
+        if "use_microphone" in changes:
+            manager.use_microphone = changes.pop("use_microphone")
+            manager.microphone_error = ""
+            manager.assign_microphone()
+        if "use_sound" in changes:
+            manager.set_file_sound(changes["use_sound"])
+        for key, value in changes.items():
             if key.startswith("alert_"):
                 setattr(ps.alerts, key.removeprefix("alert_"), value)
             elif key == "pack_size":
@@ -680,15 +775,17 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
         total = sum(seconds.values())
         d["activity_share"] = {k: round(v / total, 3) if total else 0.0 for k, v in seconds.items()}
         d["main_activity"] = max(seconds, key=seconds.get) if total else None
+        d["not_dog"] = bool(d.get("not_dog"))
         return d
 
     @app.get("/api/dogs")
     def list_dogs(limit: int = Query(100, le=1000), source_id: str | None = None,
-                  min_seconds: float = 1.0, sort: str = "recent", minutes: float | None = Query(None, gt=0)):
-        """sort: recent, longest, fastest, active (most walking + running) or oldest."""
+                  min_seconds: float = 1.0, sort: str = "recent", minutes: float | None = Query(None, gt=0),
+                  include_not_dogs: bool = False):
+        """sort: recent, longest, fastest, active (most walking + running), sickest or oldest."""
         since = time.time() - minutes * 60 if minutes else 0.0
         try:
-            dogs = db.list_dogs(limit, source_id, min_seconds, sort, since)
+            dogs = db.list_dogs(limit, source_id, min_seconds, sort, since, include_not_dogs)
         except ValueError as e:
             raise HTTPException(422, str(e))
         return [dog_view(d) for d in dogs]
@@ -899,7 +996,113 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
             "current_info": model_info(current) if current.exists() else None,
             "available": [model_info(f) | {"current": f.resolve() == current.resolve()} for f in files],
             "behaviour": behaviour_info(),
+            "classifier": classifier_info(),
         }
+
+    def classifier_info() -> dict:
+        path = Path(settings.classifier_path)
+        clf = manager.pipeline_settings.classifier
+        info = {"loaded": clf is not None, "file": path.name, "exists": path.is_file(),
+                "in_use": clf is not None and manager.pipeline_settings.use_classifier,
+                "classes": None, "metrics": None, "trained": None, "photos": None,
+                "enough_photos": False, "min_photos_per_class": MIN_PHOTOS_PER_CLASS}
+        meta = path.with_suffix(".json")
+        if meta.exists():
+            try:
+                m = json.loads(meta.read_text(encoding="utf-8"))
+                info.update(classes=m.get("classes"), metrics=m.get("metrics"), trained=m.get("trained"),
+                            photos=m.get("photos"))
+                photos = m.get("photos") or {}
+                # Below ~50 photos per class the scores are a demo, not something to act on.
+                info["enough_photos"] = bool(photos) and min(photos.values()) >= MIN_PHOTOS_PER_CLASS
+            except (OSError, ValueError):
+                pass
+        return info
+
+    @app.post("/api/models/classifier/reload")
+    def reload_classifier():
+        """Load models/dog_classifier.pt again, e.g. right after training a new one."""
+        path = Path(settings.classifier_path)
+        if not path.is_file():
+            manager.pipeline_settings.classifier = None
+            raise HTTPException(404, f"No {path.name} in models/ yet. Train one first (training/classifier).")
+        try:
+            manager.pipeline_settings.classifier = DogClassifier(path)
+        except Exception as e:
+            raise HTTPException(400, f"Can't load {path.name}: {e}")
+        db.add_event("system", "model_changed", f"Loaded image classifier {path.name}")
+        return classifier_info()
+
+    photo_detector = {"model": None, "path": None}
+    photo_lock = threading.Lock()
+
+    def check_photo_sync(data: bytes) -> dict:
+        import cv2
+        import numpy as np
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            raise HTTPException(400, "That file isn't a picture (JPG, PNG, WebP or BMP).")
+        clf = manager.pipeline_settings.classifier
+        model_path = manager.pipeline_settings.model_path
+        with photo_lock:                      # one photo at a time; the detector isn't thread-safe
+            if photo_detector["path"] != model_path:
+                from ultralytics import YOLO
+                photo_detector.update(model=YOLO(model_path), path=model_path)
+            model = photo_detector["model"]
+            dog_cls, _ = class_ids(model.names)
+            others_cls = other_animal_ids(model.names)
+            result = model.predict(img, classes=[dog_cls, *others_cls], conf=0.25,
+                                   imgsz=manager.pipeline_settings.imgsz, verbose=False)[0]
+            found, others = [], []
+            if result.boxes is not None:
+                for box, c, p in zip(result.boxes.xyxy.tolist(), result.boxes.cls.tolist(),
+                                     result.boxes.conf.tolist()):
+                    if int(c) == dog_cls:
+                        found.append((tuple(box), float(p)))
+                    else:
+                        others.append((tuple(box), float(p), others_cls[int(c)]))
+            found.sort(key=lambda d: -d[1])
+            found = found[:6]
+            h, w = img.shape[:2]
+            crops = [img[int(b[1]):int(b[3]), int(b[0]):int(b[2])] for b, _ in found]
+            if not found:                     # no dog box: the classifier still looks at the whole photo
+                crops = [img]
+            probs = clf.predict(crops) if clf else [{} for _ in crops]
+        dogs = []
+        for i, pr in enumerate(probs):
+            box, conf = found[i] if found else ((0.0, 0.0, float(w), float(h)), None)
+            other = overlapping_animal(box, conf, others) if conf is not None else None
+            if other or (pr and pr.get("not_dog", 0) >= max(pr.get("healthy", 0), pr.get("sick", 0))):
+                verdict = "not_dog"
+            elif pr:
+                verdict = "sick" if pr.get("sick", 0) > pr.get("healthy", 0) else "healthy"
+            else:
+                verdict = "dog"
+            dogs.append({"box": [round(v, 1) for v in box], "detector_confidence": round(conf, 3) if conf else None,
+                         "probabilities": {k: round(v, 4) for k, v in (pr or {}).items()},
+                         "looks_like": other, "verdict": verdict, "whole_photo": not found})
+        return {"width": w, "height": h, "dog_found": any(d["verdict"] != "not_dog" for d in dogs if not d["whole_photo"]),
+                "dogs": dogs,
+                "other_animals": [{"name": n, "confidence": round(p, 3), "box": [round(v, 1) for v in b]}
+                                  for b, p, n in others],
+                "classifier": clf.info() if clf else None,
+                "note": "The classifier compares the photo with our training photos of sick dogs. "
+                        "It is not a diagnosis."}
+
+    @app.post("/api/check-photo")
+    async def check_photo(request: Request):
+        """
+        Check one photo (send the image file as the request body). Finds the dogs in it,
+        then the image classifier says healthy / sick / not a dog for each one.
+        """
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > MAX_PHOTO_MB * 1_000_000:
+                raise HTTPException(413, f"Photo is bigger than {MAX_PHOTO_MB} MB.")
+        if not data:
+            raise HTTPException(400, "The upload was empty.")
+        return await asyncio.to_thread(check_photo_sync, bytes(data))
 
     def behaviour_info() -> dict:
         path = Path(settings.behaviour_model_path)

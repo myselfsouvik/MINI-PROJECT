@@ -11,6 +11,7 @@ const P = {
   present: <><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M12 16v4M8 20h8" /></>,
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.5 2.5 0 1 1 3.3 2.4c-.6.3-.9.8-.9 1.5v.6" /><path d="M12 17h.01" /></>,
   console: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="m7 10 3 2.5L7 15M12.5 15H17" /></>,
+  check: <><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10.5" r="1.8" /><path d="m21 15-4.5-4.5L8 19" /></>,
   menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
 };
 

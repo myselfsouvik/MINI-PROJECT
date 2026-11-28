@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { DogTag, EmptyState } from "../components/bits.jsx";
+import { DogTag, EmptyState, SoundPanel } from "../components/bits.jsx";
 import ZoneDrawer, { useZones } from "../components/ZoneDrawer.jsx";
 import { useLive, usePoll } from "../hooks/live.jsx";
 import { api, withToken } from "../lib/api.js";
@@ -83,6 +83,7 @@ export default function Live() {
               <div className="readout">
                 <span><b>{l ? l.dogs.length : "–"}</b>dogs</span>
                 <span><b>{l ? l.people : "–"}</b>people</span>
+                {l?.not_dogs?.length ? <span title="Hidden by the not-a-dog filter"><b>{l.not_dogs.length}</b>not dogs</span> : null}
                 <span><b>{l ? l.inference_fps : "–"}</b>detections per second</span>
                 <span><b>{l ? l.camera_fps : "–"}</b>camera frames per second</span>
               </div>
@@ -110,6 +111,11 @@ export default function Live() {
           <ul className="tags">
             {l?.dogs?.length ? l.dogs.map((d) => <DogTag key={d.dog_id} d={d} />) : <li className="muted">No dogs in view right now.</li>}
           </ul>
+        </section>
+
+        <section className="sheet">
+          <div className="sheet-head"><h2>Sound</h2>{l?.audio?.loud ? <span className="loud-tag">LOUD</span> : null}</div>
+          <SoundPanel audio={l?.audio} onCamera />
         </section>
 
         <section className="sheet">
