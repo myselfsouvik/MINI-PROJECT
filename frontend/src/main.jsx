@@ -1,12 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-// Fonts are bundled, so the dashboard looks the same with no internet on demo day.
-import "@fontsource/atkinson-hyperlegible/400.css";
-import "@fontsource/atkinson-hyperlegible/700.css";
-import "@fontsource/bricolage-grotesque/500.css";
-import "@fontsource/bricolage-grotesque/700.css";
-import "@fontsource/bricolage-grotesque/800.css";
+// System fonts (Segoe UI, Cascadia Mono on Windows): native desktop look, nothing to download.
 import "./tokens.css";
 import "./app.css";
 import App from "./App.jsx";

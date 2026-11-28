@@ -28,11 +28,14 @@ export default function Icon({ name, title }) {
 export function Logo() {
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="16" r="15" fill="#F0A202" />
-      <g fill="#232B27">
-        <ellipse cx="16" cy="20" rx="6" ry="5" /><ellipse cx="9.5" cy="13" rx="2.3" ry="3" />
-        <ellipse cx="22.5" cy="13" rx="2.3" ry="3" /><ellipse cx="13.2" cy="9" rx="2.1" ry="2.8" />
-        <ellipse cx="18.8" cy="9" rx="2.1" ry="2.8" />
+      <rect x="1" y="1" width="30" height="30" rx="7" fill="#1F5EDB" />
+      <g fill="none" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round">
+        <circle cx="16" cy="16" r="9" opacity=".55" />
+        <path d="M16 4.5v4M16 23.5v4M4.5 16h4M23.5 16h4" />
+      </g>
+      <g fill="#FFFFFF">
+        <ellipse cx="16" cy="18.2" rx="3.4" ry="2.8" /><circle cx="12.2" cy="14.4" r="1.3" />
+        <circle cx="19.8" cy="14.4" r="1.3" /><circle cx="14.4" cy="12.2" r="1.2" /><circle cx="17.6" cy="12.2" r="1.2" />
       </g>
     </svg>
   );

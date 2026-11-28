@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ActivitySplit, AlertItem, DogTag, EmptyState, LiveFrame } from "../components/bits.jsx";
 import { useLive, usePoll } from "../hooks/live.jsx";
-import { plural } from "../lib/format.js";
 
 // "What is happening right now?" in one screen: one camera live, the dogs on every camera,
 // today's numbers and the latest alerts. Everything else lives on its own page.
@@ -10,13 +9,12 @@ import { plural } from "../lib/format.js";
 function NoCameras() {
   return (
     <section className="stage on-asphalt">
-      <EmptyState dark title="No camera is watching yet"
+      <EmptyState dark title="No camera connected"
         actions={<>
-          <Link className="btn primary" to="/welcome">Set up DogWatch</Link>
-          <Link className="btn quiet" to="/cameras">Add a camera</Link>
+          <Link className="btn primary" to="/welcome">Start setup</Link>
+          <Link className="btn quiet" to="/cameras">Add camera</Link>
         </>}>
-        Connect the laptop webcam, a phone or a video file. Every dog it sees gets a box, a number and an activity,
-        and you get an alert when one walks into a place you mark.
+        Webcam, phone or video file.
       </EmptyState>
     </section>
   );
@@ -39,7 +37,7 @@ export default function Overview() {
   if (sourcesError && !sources?.length) {
     return (
       <section className="stage on-asphalt">
-        <EmptyState dark title="The server isn't answering">Start DogWatch again with start.bat (or start.sh). This page reconnects by itself.</EmptyState>
+        <EmptyState dark title="Server not answering">Run start.bat again. This page reconnects by itself.</EmptyState>
       </section>
     );
   }
@@ -66,46 +64,46 @@ export default function Overview() {
             </div>
           ) : null}
           <LiveFrame sourceId={picked} />
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "end", gap: 12, flexWrap: "wrap" }}>
+          <div className="stage-foot">
             <div className="readout">
               <span><b>{cur ? cur.dogs.length : "–"}</b>dogs</span>
               <span><b>{cur ? cur.people : "–"}</b>people</span>
-              <span><b>{cur ? cur.inference_fps : "–"}</b>detections per second</span>
+              <span><b>{cur ? cur.inference_fps : "–"}</b>det / s</span>
             </div>
-            <Link className="btn quiet small" to={picked ? `/live?camera=${encodeURIComponent(picked)}` : "/live"}>Open in Live</Link>
+            <Link className="btn quiet small" to={picked ? `/live?camera=${encodeURIComponent(picked)}` : "/live"}>Open live</Link>
           </div>
-          {cur?.error ? <p className="small" style={{ color: "#FF9A80", marginTop: 8 }}>{cur.error}</p> : null}
+          {cur?.error ? <p className="stage-err">{cur.error}</p> : null}
         </section>
 
         <section className="figures" aria-label="Today">
-          <div><b>{sources ? watching : "–"}</b>{sources ? `of ${plural(sources.length, "camera")} watching` : "cameras"}</div>
-          <div><b>{s ? s.dogs_seen : "–"}</b>dogs seen today</div>
+          <div><b>{sources ? `${watching}/${sources.length}` : "–"}</b>cameras on</div>
+          <div><b>{s ? s.dogs_seen : "–"}</b>dogs today</div>
           <div><b>{s ? s.alerts : "–"}</b>alerts today</div>
-          <div><b>{s ? (s.busiest_hour != null ? `${String(s.busiest_hour).padStart(2, "0")}:00` : "None yet") : "–"}</b>busiest hour</div>
+          <div><b>{s ? (s.busiest_hour != null ? `${String(s.busiest_hour).padStart(2, "0")}:00` : "––:––") : "–"}</b>peak hour</div>
         </section>
 
         <section className="sheet">
-          <div className="sheet-head"><h2>How dogs spent today</h2><Link to="/activity">See the charts</Link></div>
+          <div className="sheet-head"><h2>Activity today</h2><Link to="/activity">Charts →</Link></div>
           {s ? <ActivitySplit seconds={s.activity_seconds} /> : <p className="muted small">Loading…</p>}
         </section>
       </div>
 
       <div className="rail">
         <section className="sheet">
-          <div className="sheet-head"><h2>On camera now</h2></div>
+          <div className="sheet-head"><h2>In view</h2><span className="num small muted">{dogsNow.length}</span></div>
           <ul className="tags">
             {dogsNow.length
               ? dogsNow.map((d) => <DogTag key={`${d.cam}-${d.dog_id}`} d={d} camera={many ? names[d.cam] : null} />)
-              : <li className="muted">No dogs in view right now.</li>}
+              : <li className="muted small">No dogs in view.</li>}
           </ul>
         </section>
         <section className="sheet">
-          <div className="sheet-head"><h2>Latest alerts</h2><Link to="/alerts">All alerts</Link></div>
+          <div className="sheet-head"><h2>Latest alerts</h2><Link to="/alerts">All →</Link></div>
           {alerts.error ? <p className="error small">{alerts.error}</p> : null}
           <ul className="alert-list">
             {alerts.data?.length
               ? alerts.data.map((a) => <AlertItem key={a.id} a={a} cameraName={many ? names[a.source_id] : null} />)
-              : <li className="muted small">{alerts.loading ? "Loading…" : "No alerts yet. Mark a zone on the Live page to get one when a dog walks in."}</li>}
+              : <li className="muted small">{alerts.loading ? "Loading…" : "No alerts."}</li>}
           </ul>
         </section>
       </div>

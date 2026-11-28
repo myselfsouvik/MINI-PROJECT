@@ -64,17 +64,17 @@ def other_animal_ids(names: dict[int, str]) -> dict[int, str]:
     """Class numbers of animals that get mistaken for dogs (only the stock COCO model has them)."""
     return {int(i): str(n).lower() for i, n in names.items() if str(n).lower() in OTHER_ANIMALS}
 
-# BGR colours per activity
+# BGR colours per activity, matching the dashboard palette
 COLOURS = {
-    RESTING: (220, 160, 40),   # blue
-    WALKING: (60, 190, 60),    # green
-    RUNNING: (40, 70, 235),    # red
+    RESTING: (242, 180, 143),  # light blue  #8FB4F2
+    WALKING: (232, 118, 59),   # blue        #3B76E8
+    RUNNING: (42, 138, 238),   # amber       #EE8A2A
 }
 PERSON_COLOUR = (170, 170, 170)
 NOT_DOG_COLOUR = (130, 130, 130)
-SICK_COLOUR = (30, 120, 250)         # orange tag when a dog looks sick
-ZONE_COLOUR = (0, 200, 255)          # amber
-ZONE_ACTIVE_COLOUR = (40, 40, 230)   # red while a dog is inside
+SICK_COLOUR = (31, 121, 183)         # ochre tag when a dog looks sick  #B7791F
+ZONE_COLOUR = (240, 155, 110)        # soft blue  #6E9BF0
+ZONE_ACTIVE_COLOUR = (59, 69, 209)   # red while a dog is inside  #D1453B
 
 ANNOUNCE_AFTER = 1.0       # seconds a dog must be tracked before "dog appeared" (filters flicker)
 OBSERVATION_EVERY = 1.0    # seconds between stored observations per dog

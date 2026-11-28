@@ -150,24 +150,24 @@ export default function Activity() {
       </section>
 
       <section className="sheet">
-        <div className="sheet-head"><h2>When dogs were around</h2><span className="muted small">{r.label}{cam ? "" : ", all cameras"}</span></div>
-        <p className="small muted chart-note">One dog in view for one minute is one dog-minute. Each bar is split by what the dogs were doing.</p>
+        <div className="sheet-head"><h2>Timeline</h2><span className="muted small">{r.label}{cam ? "" : ", all cameras"}</span></div>
+        <p className="small muted chart-note">Dog-minutes per bar</p>
         {timeline.data ? <Timeline data={timeline.data} rangeKey={rangeKey} t={t} /> : <p className="muted chart-empty">Loading…</p>}
       </section>
 
       <div className="two-charts">
         <section className="sheet">
-          <div className="sheet-head"><h2>Where in the picture</h2></div>
+          <div className="sheet-head"><h2>Heatmap</h2></div>
           {heat.data ? <Heatmap data={heat.data} sourceId={cam || (sources?.length === 1 ? sources[0].id : null)} /> : <p className="muted chart-empty">Loading…</p>}
         </section>
         <section className="sheet">
-          <div className="sheet-head"><h2>How fast they move</h2></div>
+          <div className="sheet-head"><h2>Speed</h2></div>
           {speeds.data ? <Speeds data={speeds.data} t={t} /> : <p className="muted chart-empty">Loading…</p>}
         </section>
       </div>
 
       <section className="sheet">
-        <div className="sheet-head"><h2>How dogs spent their time</h2><span className="muted small">All cameras</span></div>
+        <div className="sheet-head"><h2>Activity split</h2><span className="muted small">All cameras</span></div>
         {s ? <ActivitySplit seconds={s.activity_seconds} /> : <p className="muted">Loading…</p>}
       </section>
     </div>

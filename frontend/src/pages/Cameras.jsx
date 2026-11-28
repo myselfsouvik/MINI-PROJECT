@@ -63,19 +63,19 @@ export default function Cameras() {
             {sources.map((c) => <CameraCard key={c.id} c={c} l={live[c.id]} onRemoved={refreshSources} />)}
           </ul>
         ) : (
-          <p className="muted">{sources ? "No camera is watching yet. Add one below." : "Loading…"}</p>
+          <p className="muted">{sources ? "No cameras." : "Loading…"}</p>
         )}
       </section>
 
       <section className="sheet" id="add">
-        <div className="sheet-head"><h2>{none ? "Add your first camera" : "Add a camera"}</h2></div>
+        <div className="sheet-head"><h2>Add camera</h2></div>
         <AddCamera initial={params.get("add")} onAdded={(s) => navigate(`/live?camera=${encodeURIComponent(s.id)}`)} />
       </section>
 
       <section className="sheet">
         <div className="sheet-head">
-          <h2>Videos and recordings</h2>
-          <span className="muted small">Saved in the recordings folder</span>
+          <h2>Recordings</h2>
+          
         </div>
         {videos.data?.length ? (
           <ul className="file-list">
@@ -87,7 +87,7 @@ export default function Cameras() {
             ))}
           </ul>
         ) : (
-          <p className="muted small">{videos.loading ? "Loading…" : "No videos yet. Use Record on the Live page, or upload a clip above."}</p>
+          <p className="muted small">{videos.loading ? "Loading…" : "No recordings."}</p>
         )}
       </section>
     </div>

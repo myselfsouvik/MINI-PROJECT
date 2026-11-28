@@ -88,8 +88,8 @@ export default function ZoneDrawer({ sourceId, drawing, onSaved, onCancel, zoneC
   const pts = m ? draft.map((p) => toBox(p, m.rect)) : [];
   const left = 3 - draft.length;
   const hint = left > 0
-    ? `Click ${left} more corner${left === 1 ? "" : "s"} on the video.`
-    : `${draft.length} corners. Name the zone and save it, or keep clicking to add corners.`;
+    ? `Click ${left} more point${left === 1 ? "" : "s"}.`
+    : `${draft.length} points · name and save.`;
 
   return (
     <div ref={wrap}>
@@ -111,10 +111,10 @@ export default function ZoneDrawer({ sourceId, drawing, onSaved, onCancel, zoneC
           <div className="row">
             <label className="sr-only" htmlFor="zone-name">Zone name</label>
             <input id="zone-name" className="grow" value={name} maxLength={40} onChange={(e) => setName(e.target.value)}
-                   placeholder="Zone name, e.g. School gate" />
+                   placeholder="Zone name" />
             <button className="btn primary" disabled={draft.length < 3 || saving}>{saving ? "Saving…" : "Save zone"}</button>
             <button type="button" className="btn quiet" disabled={!draft.length} onClick={() => setDraft((d) => d.slice(0, -1))}>
-              Undo corner
+              Undo
             </button>
             <button type="button" className="btn quiet" onClick={() => { setDraft([]); onCancel?.(); }}>Cancel</button>
           </div>

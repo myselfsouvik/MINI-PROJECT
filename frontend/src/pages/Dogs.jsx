@@ -44,7 +44,7 @@ export default function Dogs() {
   return (
     <div className="dogs-page">
       <div className="toolbar">
-        <p className="muted">{data ? `${plural(data.length, "dog")}${data.length >= limit ? "+" : ""}, staying at least a second.` : " "}</p>
+        <p className="muted">{data ? `${plural(data.length, "dog")}${data.length >= limit ? "+" : ""}` : " "}</p>
         <div className="row">
           <label className="row small">When
             <select value={period} onChange={reset(setPeriod)}>
