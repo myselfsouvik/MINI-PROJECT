@@ -104,7 +104,7 @@ class AppSettings:
     storage_dir: str = str(ROOT / "backend" / "storage")
     confidence: float = 0.5
     max_fps: float = 0.0
-    imgsz: int = 640               # detector input size (multiple of 32); see backend/benchmark.py
+    imgsz: int = 960               # detector input size (multiple of 32); 960 finds dogs about twice as far away as 640
     # Video files added through the API must be inside this folder.
     media_dir: str = str(ROOT / "recordings")
     # Other devices on the network must send this token. None = only this computer.

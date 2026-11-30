@@ -26,10 +26,11 @@ from collections import deque
 from dataclasses import dataclass, field
 
 MIN_VOTES = 2                 # votes needed before deciding dog / not a dog
+CLEAR_DOG = 0.2               # ...unless the first one is clearly a dog (not_dog below this): then one is enough
 NOT_DOG_THRESHOLD = 0.5
 KEEP_VOTES = 8                # how many recent votes are averaged
 FAST_CHECKS_FOR = 3.0         # seconds after a dog appears with frequent checks
-FAST_EVERY = 0.5
+FAST_EVERY = 0.25
 SLOW_EVERY = 2.0
 OVERLAP_IOU = 0.5             # dog box and other-animal box this similar = same thing
 ILLNESS_MIN_VOTES = 6         # sick votes needed before an illness alert
@@ -73,6 +74,10 @@ class DogHealth:
 
     @property
     def decided(self) -> bool:
+        # One clear "dog" vote is enough to show it straight away; anything doubtful waits for
+        # a second look. Later votes can still turn it into "not a dog".
+        if len(self.votes) == 1:
+            return self.votes[0].get("not_dog", 0.0) < CLEAR_DOG
         return len(self.votes) >= MIN_VOTES
 
     @property

@@ -77,13 +77,14 @@ const TOKEN = params.get("token");
 
 // Frame sizes: full size on a fast link, smaller when the upload can't keep up
 // (mobile data, Tailscale). Frames are scaled down to `width` before sending.
-const LEVELS = [{ width: 640, quality: 0.7 }, { width: 512, quality: 0.6 }, { width: 416, quality: 0.55 }];
-const MAX_FPS = 12;
-const MAX_IN_FLIGHT = 4;   // frames on their way at once on a slow link; the laptop keeps only the newest
+const LEVELS = [{ width: 960, quality: 0.7 }, { width: 640, quality: 0.7 }, { width: 512, quality: 0.6 }, { width: 416, quality: 0.55 }];
+const START_LEVEL = 1;   // 640 px; it moves up to 960 (far-away dogs) once the link proves fast
+const MAX_FPS = 20;        // running dogs need a steady picture; the laptop detects ~40 frames/s
+const MAX_IN_FLIGHT = 6;   // frames on their way at once on a slow link; the laptop keeps only the newest
 
 let stream = null, ws = null, facing = "environment", running = false;
 let inFlight = [], encoding = false, lastSend = 0, sentTimes = [], wakeLock = null, retry = 0;
-let srtt = 0, level = 0, stalls = 0, goodRounds = 0, lastAdapt = 0;   // link speed tracking
+let srtt = 0, level = START_LEVEL, stalls = 0, goodRounds = 0, lastAdapt = 0;   // link speed tracking
 let audioCtx = null, audioNode = null, audioTimer = null, pendingWindows = [], soundNote = "";
 
 function setStatus(state, text, isError = false) {
@@ -270,7 +271,7 @@ function sendFrame() {
     inFlight.push(performance.now());
     sentTimes.push(performance.now());
     sentTimes = sentTimes.filter(t => performance.now() - t < 2000);
-    $("fps").textContent = `${(sentTimes.length / 2).toFixed(0)} fps${level ? ` · ${LEVELS[level].width}px` : ""}`;
+    $("fps").textContent = `${(sentTimes.length / 2).toFixed(0)} fps · ${LEVELS[level].width}px`;
     scheduleSend();                                   // the next one, if the window allows
   }, "image/jpeg", quality);
 }

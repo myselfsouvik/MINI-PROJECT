@@ -46,9 +46,10 @@ def test_iou_and_overlap():
 def test_votes_decide_dog_or_not():
     ht = HealthTracker()
     assert ht.due(1, 0.0)
-    ht.add_vote(1, 0.0, {"healthy": 0.9, "sick": 0.05, "not_dog": 0.05}, None)
-    assert not ht.get(1).decided and not ht.due(1, 0.2) and ht.due(1, 0.5)
-    ht.add_vote(1, 0.5, {"healthy": 0.8, "sick": 0.1, "not_dog": 0.1}, None)
+    # A doubtful first look waits for a second one, which comes soon after.
+    ht.add_vote(1, 0.0, {"healthy": 0.5, "sick": 0.1, "not_dog": 0.4}, None)
+    assert not ht.get(1).decided and not ht.due(1, 0.1) and ht.due(1, 0.25)
+    ht.add_vote(1, 0.25, {"healthy": 0.8, "sick": 0.1, "not_dog": 0.1}, None)
     assert ht.get(1).decided and not ht.get(1).is_not_dog
 
     # The detector also sees a cat there: that counts as a not_dog vote.
@@ -56,6 +57,18 @@ def test_votes_decide_dog_or_not():
         ht.add_vote(2, t, None, "cat")
     h = ht.get(2)
     assert h.is_not_dog and h.other_animal == "cat" and h.sick is None
+
+
+def test_clear_dog_is_shown_after_one_look():
+    ht = HealthTracker()
+    ht.add_vote(1, 0.0, {"healthy": 0.9, "sick": 0.05, "not_dog": 0.05}, None)
+    assert ht.get(1).decided and not ht.get(1).is_not_dog
+    ht.add_vote(2, 0.0, None, None)              # no classifier: nothing to wait for
+    assert ht.get(2).decided
+    ht.add_vote(3, 0.0, None, "cat")             # a cat in the same place is never decided on one look
+    assert not ht.get(3).decided
+    ht.add_vote(3, 0.3, None, "cat")
+    assert ht.get(3).is_not_dog
 
 
 def test_illness_alert_once_and_levels():
@@ -362,3 +375,28 @@ def test_check_photo(client):
     assert "not a diagnosis" in body["note"]
     assert client.post("/api/check-photo", content=b"hello").status_code == 400
     assert client.post("/api/check-photo", content=b"").status_code == 400
+
+
+# -- weak detections keep tracks alive, but don't create dogs ------------------------------
+
+def test_weak_detection_alone_is_not_a_dog(pipe):
+    pipe.settings.filter_not_dogs = False
+    run(pipe, [(100, 100, 300, 300, 16, 0.3, 1)])          # below the 0.5 setting the whole time
+    assert pipe.db.list_dogs() == [] and pipe.snapshot_live()["dogs"] == []
+
+
+def test_weak_frames_keep_a_confirmed_dog(pipe):
+    pipe.settings.filter_not_dogs = False
+    t = run(pipe, [(100, 100, 300, 300, 16, 0.8, 1)], seconds=1.5)     # confirmed
+    run(pipe, [(130, 100, 330, 300, 16, 0.2, 1)], seconds=1.5, t0=t)   # blurry: weak, same track
+    dogs = pipe.db.list_dogs()
+    assert len(dogs) == 1                                               # still one dog, not two
+    assert pipe.snapshot_live()["dogs"][0]["dog_id"] == dogs[0]["id"]   # and still shown
+
+
+def test_weak_people_and_animals_are_ignored(pipe):
+    pipe.settings.filter_not_dogs = True
+    rows = [(100, 100, 300, 300, 16, 0.9, 1), (105, 100, 300, 305, 15, 0.3, 2), (400, 50, 450, 200, 0, 0.3, 3)]
+    run(pipe, rows)
+    live = pipe.snapshot_live()
+    assert live["people"] == 0 and live["not_dogs"] == []               # a weak "cat" doesn't veto the dog

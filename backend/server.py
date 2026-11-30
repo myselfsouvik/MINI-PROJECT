@@ -66,8 +66,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="trained behaviour classifier (.joblib); used only if the file exists")
     p.add_argument("--conf", type=float, default=0.5, help="detection confidence (default 0.5)")
     p.add_argument("--max-fps", type=float, default=0.0, help="limit detector FPS to save CPU (0 = no limit)")
-    p.add_argument("--imgsz", type=int, default=640,
-                   help="detector image size, a multiple of 32 (default 640; 416 or 320 on slow laptops, "
+    p.add_argument("--imgsz", type=int, default=AppSettings.imgsz,
+                   help="detector image size, a multiple of 32 (default 960, which finds far-away dogs; 640 or 416 on slow laptops, "
                         "see python -m backend.benchmark)")
     p.add_argument("--media-dir", default=AppSettings.media_dir,
                    help="folder video files must be in when added from the page (default: recordings/)")
