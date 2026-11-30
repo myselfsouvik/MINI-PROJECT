@@ -17,8 +17,74 @@ import socket
 from pathlib import Path
 
 
+# Tailscale gives every device an address in 100.64.0.0/10 (the "carrier-grade NAT"
+# range), reachable from any network once both devices are signed in to Tailscale.
+TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _interface_ips() -> dict[str, list[str]]:
+    """{interface name: [IPv4, ...]} using psutil (installed with ultralytics), or {} without it."""
+    try:
+        import psutil
+    except ImportError:
+        return {}
+    try:
+        return {name: [a.address for a in addrs if a.family == socket.AF_INET]
+                for name, addrs in psutil.net_if_addrs().items()}
+    except OSError:
+        return {}
+
+
+def _tailscale_cli_ips() -> list[str]:
+    """Addresses reported by the ``tailscale`` command, if it is installed and running."""
+    import shutil
+    import subprocess
+    import sys
+
+    exe = shutil.which("tailscale")
+    if not exe and sys.platform == "win32":
+        default = Path(r"C:\Program Files\Tailscale\tailscale.exe")
+        exe = str(default) if default.is_file() else None
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=3,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _is_tailscale(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip) in TAILSCALE_NET
+    except ValueError:
+        return False
+
+
+def tailscale_ips() -> list[str]:
+    """
+    This computer's Tailscale addresses (100.x.y.z), or [] when Tailscale is off.
+    Phones and laptops on *other* networks reach this computer through them.
+    """
+    found: list[str] = []
+    ifaces = _interface_ips()
+    named = [ip for name, ips in ifaces.items() if "tailscale" in name.lower() for ip in ips]
+    found += [ip for ip in named if _is_tailscale(ip)]
+    if not found:
+        found += [ip for ip in _tailscale_cli_ips() if _is_tailscale(ip)]
+    if not found and not ifaces:
+        # No psutil and no CLI: fall back to any 100.64/10 address this computer has.
+        try:
+            found += [info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                      if _is_tailscale(info[4][0])]
+        except socket.gaierror:
+            pass
+    return list(dict.fromkeys(found))
+
+
 def lan_ips() -> list[str]:
-    """This computer's IPv4 addresses on the local network, best guess first."""
+    """This computer's IPv4 addresses on the local network (Wi-Fi / Ethernet), best guess first."""
     ips: list[str] = []
     # The address the OS would use to reach the internet (no packet is sent).
     try:
@@ -35,7 +101,7 @@ def lan_ips() -> list[str]:
     out = []
     for ip in ips:
         addr = ipaddress.ip_address(ip)
-        if ip not in out and not addr.is_loopback and not addr.is_link_local:
+        if ip not in out and not addr.is_loopback and not addr.is_link_local and addr not in TAILSCALE_NET:
             out.append(ip)
     return out
 
@@ -89,6 +155,23 @@ def ensure_certificate(cert_dir: Path, ips: list[str]) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+def certificate_ips(cert_dir: Path) -> set[str] | None:
+    """
+    IP addresses the phone certificate in ``cert_dir`` covers, or None when there is no
+    readable certificate. The server loads the certificate once at start, so an address
+    that appears later (Tailscale switched on afterwards) isn't covered until a restart.
+    """
+    from cryptography import x509
+
+    cert_file = Path(cert_dir) / "phone-cert.pem"
+    try:
+        cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        return {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+    except Exception:
+        return None
+
+
 FIREWALL_RULE_NAME = "DogWatch phone camera"
 
 # Is there an enabled inbound Allow rule for this TCP port, or for this Python program,
@@ -97,9 +180,14 @@ FIREWALL_RULE_NAME = "DogWatch phone camera"
 # cmdlets are slow and partly need admin).
 _FIREWALL_PS = r"""
 $ErrorActionPreference = 'Stop'
-$port = {port}; $exe = '{exe}'
+$port = {port}; $exe = '{exe}'; $iface = '{iface}'
 $fw = New-Object -ComObject HNetCfg.FwPolicy2
 $cur = $fw.CurrentProfileTypes          # bitmask: 1 Domain, 2 Private, 4 Public
+if ($iface) {{
+    # Only the profile of this one network (e.g. Tailscale), not every network the laptop is on.
+    $cat = "$((Get-NetConnectionProfile -InterfaceAlias $iface).NetworkCategory)"
+    $cur = switch ($cat) {{ 'Private' {{ 2 }} 'DomainAuthenticated' {{ 1 }} default {{ 4 }} }}
+}}
 if (-not $fw.FirewallEnabled($cur -band 7)) {{ 'allowed'; exit }}
 function Has-Port($list) {{
     foreach ($p in "$list".Split(',')) {{
@@ -122,9 +210,15 @@ if ($ok) {{ 'allowed' }} else {{ 'blocked:' + ($names -join ',') }}
 """
 
 
-def firewall_status(port: int) -> tuple[bool | None, str]:
+def tailscale_interface() -> str | None:
+    """Name of the Tailscale network adapter ("Tailscale" on Windows), or None."""
+    return next((name for name in _interface_ips() if "tailscale" in name.lower()), None)
+
+
+def firewall_status(port: int, interface: str | None = None) -> tuple[bool | None, str]:
     """
     (allowed, network_profile) for phones reaching ``port`` through Windows Firewall.
+    With ``interface`` (e.g. "Tailscale") only that network's profile is checked.
     allowed is None when it can't be checked (not Windows, PowerShell missing, timeout).
     """
     import subprocess
@@ -133,7 +227,8 @@ def firewall_status(port: int) -> tuple[bool | None, str]:
     if sys.platform != "win32":
         return None, ""
     exe = getattr(sys, "_base_executable", sys.executable)
-    script = _FIREWALL_PS.format(port=int(port), exe=exe.replace("'", "''"))
+    script = _FIREWALL_PS.format(port=int(port), exe=exe.replace("'", "''"),
+                                 iface=(interface or "").replace("'", "''"))
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                              capture_output=True, text=True, timeout=20,
@@ -151,6 +246,19 @@ def firewall_fix_command(port: int) -> str:
     """One-line admin PowerShell command that lets phones on Private networks reach ``port``."""
     return (f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME} (TCP {port})' -Direction Inbound "
             f"-Protocol TCP -LocalPort {port} -Action Allow -Profile Private")
+
+
+def tailscale_firewall_fix_command(ports: list[int], interface: str = "Tailscale") -> str:
+    """
+    One-line admin PowerShell command that lets devices on Tailscale reach ``ports``,
+    whatever profile Windows gave that network. It is limited to the Tailscale adapter
+    and to Tailscale addresses, so it opens nothing on the Wi-Fi or other networks.
+    """
+    port_list = ",".join(str(int(p)) for p in ports)
+    name = interface.replace("'", "''")
+    return (f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME} over Tailscale' -Direction Inbound "
+            f"-Protocol TCP -LocalPort {port_list} -Action Allow -Profile Any "
+            f"-InterfaceAlias '{name}' -RemoteAddress {TAILSCALE_NET}")
 
 
 def qr_svg(text: str) -> str:

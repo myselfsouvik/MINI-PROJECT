@@ -77,7 +77,7 @@ from backend.alerts import ALERT_TYPES
 from backend.audio import MicAudio, PushAudio
 from backend.classifier import DogClassifier
 from backend.cameras import PHONE_APPS, CameraSource, PushCameraSource, list_local_cameras, phone_url
-from backend.phone import lan_ips, qr_svg
+from backend.phone import certificate_ips, lan_ips, qr_svg, tailscale_ips
 from backend.db import Database
 from backend.features import BehaviourModel
 from backend.housekeeping import MIN_DAYS, AutoCleaner, cleanup as clean_storage, usage as storage_usage
@@ -423,18 +423,30 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
 
     # -- phone connected through its browser -----------------------------------
 
-    def phone_links() -> list[str]:
+    def phone_networks() -> list[dict]:
+        """One link per address: Wi-Fi / Ethernet first, then Tailscale (any network)."""
         if not settings.phone_port:
             return []
         token = f"?token={settings.access_token}" if settings.access_token else ""
-        return [f"https://{ip}:{settings.phone_port}/phone{token}" for ip in lan_ips()]
+        addrs = [("wifi", ip) for ip in lan_ips()] + [("tailscale", ip) for ip in tailscale_ips()]
+        covered = certificate_ips(Path(settings.storage_dir) / "certs")
+        return [{"kind": kind, "ip": ip, "url": f"https://{ip}:{settings.phone_port}/phone{token}",
+                 "qr_url": f"/api/phone-link/qr.svg?index={i}",
+                 # New address since the server started: the phone gets an extra certificate warning.
+                 "needs_restart": covered is not None and ip not in covered}
+                for i, (kind, ip) in enumerate(addrs)]
+
+    def phone_links() -> list[str]:
+        return [n["url"] for n in phone_networks()]
 
     @app.get("/api/phone-link")
     def phone_link():
-        links = phone_links()
+        networks = phone_networks()
+        links = [n["url"] for n in networks]
         return {
             "enabled": bool(settings.phone_port),
             "urls": links,
+            "networks": networks,
             "qr_url": "/api/phone-link/qr.svg" if links else None,
             "phones_connected": sum(1 for p in manager.pipelines.values() if p.camera.kind == "phone"),
             "hint": None if settings.phone_port else
@@ -445,7 +457,7 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
     def phone_link_qr(index: int = Query(0, ge=0)):
         links = phone_links()
         if index >= len(links):
-            raise HTTPException(404, "Phone connection is not enabled or no Wi-Fi address found.")
+            raise HTTPException(404, "Phone connection is not enabled or no network address found.")
         return Response(qr_svg(links[index]), media_type="image/svg+xml",
                         headers={"Cache-Control": "no-store"})
 

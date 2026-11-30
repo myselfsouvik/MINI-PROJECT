@@ -197,6 +197,7 @@
   .qr img { width: 180px; height: 180px; background: #fff; border-radius: 10px; padding: 8px; }
   .qr ol { margin: 0; padding-left: 20px; }
   .qr code { word-break: break-all; }
+  #phoneBox button[aria-pressed=true] { background: var(--marigold); color: #1E1A0C; }
   .hbars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 5px 10px; align-items: center; font-size: 14px; }
   .hbars i { display: block; height: 12px; background: var(--marigold); border-radius: 0 4px 4px 0; min-width: 2px; }
   .hbars span:nth-child(3n) { font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -571,11 +572,28 @@ $("scanCams").onclick = async () => {
 $("phoneBtn").onclick = async () => {
   const info = await api("/api/phone-link");
   if (!info.enabled) { $("phoneBox").innerHTML = `<p class="muted">${esc(info.hint)}</p>`; return; }
-  if (!info.urls.length) { $("phoneBox").innerHTML = '<p class="error">This laptop has no Wi-Fi address. Connect it to Wi-Fi or a phone hotspot, then reload.</p>'; return; }
-  $("phoneBox").innerHTML = `<div class="qr"><img src="${withToken(info.qr_url)}" alt="QR code that opens the phone camera page">
-    <div><ol><li>Join the phone to the same Wi-Fi as this laptop.</li><li>Scan the code with the phone camera.</li>
-    <li>Accept the security warning. The laptop uses its own certificate.</li><li>Tap <b>Start camera</b>.</li></ol>
-    <p class="muted" style="margin-top:8px;font-size:14px">Or type <code>${esc(info.urls[0])}</code></p></div></div>`;
+  if (!info.urls.length) { $("phoneBox").innerHTML = '<p class="error">This laptop has no network address. Connect it to Wi-Fi, a phone hotspot or Tailscale, then reload.</p>'; return; }
+  // One link per network: same Wi-Fi first, then Tailscale (phones on any network).
+  const nets = info.networks || info.urls.map((url, i) => ({ kind: "wifi", url, qr_url: `/api/phone-link/qr.svg?index=${i}` }));
+  const firstOf = (kind) => nets.find(n => n.kind === kind);
+  const kinds = ["wifi", "tailscale"].filter(firstOf);
+  const names = { wifi: "Same Wi-Fi", tailscale: "Any network (Tailscale)" };
+  const show = (kind) => {
+    const n = firstOf(kind);
+    const step1 = kind === "tailscale"
+      ? "Turn on <b>Tailscale</b> on the phone, same account as this laptop."
+      : "Join the phone to the same Wi-Fi as this laptop.";
+    const pick = kinds.length > 1
+      ? `<p class="row">${kinds.map(k => `<button type="button" data-net="${k}"${k === kind ? ' class="primary" aria-pressed="true"' : ' aria-pressed="false"'}>${names[k]}</button>`).join("")}</p>`
+      : "";
+    $("phoneBox").innerHTML = `${pick}<div class="qr"><img src="${withToken(n.qr_url)}" alt="QR code that opens the phone camera page">
+      <div><ol><li>${step1}</li><li>Scan the code with the phone camera.</li>
+      <li>Accept the security warning. The laptop uses its own certificate.</li><li>Tap <b>Start camera</b>.</li></ol>
+      <p class="muted" style="margin-top:8px;font-size:14px">Or type <code>${esc(n.url)}</code></p>
+      ${n.needs_restart ? '<p class="error" style="font-size:14px">New address since DogWatch started. Restart DogWatch so the phone accepts it.</p>' : ""}</div></div>`;
+    $("phoneBox").querySelectorAll("button[data-net]").forEach(b => b.onclick = () => show(b.dataset.net));
+  };
+  show(kinds[0]);
 };
 
 async function loadVideos() {

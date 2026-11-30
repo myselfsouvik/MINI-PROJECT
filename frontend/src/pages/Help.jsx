@@ -15,7 +15,7 @@ const MORE = [
 const TIPS = [
   ["No dog is found", "Make sure the whole dog is in the picture and not too small. Lower the confidence in Settings, or try the demo video to check everything else works."],
   ["The video is black or frozen", "Another app may be using the webcam. Close it, then remove the camera and add it again on the Cameras page."],
-  ["A phone won't connect", "The phone and the laptop must be on the same Wi-Fi. Start the server with the phone option, then scan the QR code on the Cameras page."],
+  ["A phone won't connect", "The phone and the laptop must be on the same Wi-Fi, or both signed in to Tailscale. Start the server with the phone option, then scan the QR code on the Cameras page."],
   ["Too many alerts", "Turn off the alert types you don't need in Settings, or make zones smaller so they cover only the place you care about."],
   ["It is slow", "Choose a smaller image size in Settings. 320 or 416 px is much faster on a laptop without a graphics card."],
 ];

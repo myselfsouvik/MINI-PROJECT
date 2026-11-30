@@ -144,3 +144,42 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def test_doctor_tailscale_firewall(monkeypatch):
+    from backend import phone
+
+    # Tailscale off: no line at all
+    monkeypatch.setattr(phone, "tailscale_interface", lambda: None)
+    assert doctor.check_tailscale_firewall(8443) is None
+
+    monkeypatch.setattr(phone, "tailscale_interface", lambda: "Tailscale")
+    seen = []
+    monkeypatch.setattr(phone, "firewall_status", lambda port, iface=None: seen.append(iface) or (False, "Public"))
+    blocked = doctor.check_tailscale_firewall(8443)
+    assert seen == ["Tailscale"]                      # checked on the Tailscale network only
+    assert blocked.status == doctor.WARN and "Public" in blocked.detail
+    assert "-InterfaceAlias 'Tailscale'" in blocked.fix and "-LocalPort 8443" in blocked.fix
+
+    monkeypatch.setattr(phone, "firewall_status", lambda port, iface=None: (True, ""))
+    assert doctor.check_tailscale_firewall(8443).status == doctor.OK
+    monkeypatch.setattr(phone, "firewall_status", lambda port, iface=None: (None, ""))
+    assert doctor.check_tailscale_firewall(8443) is None
+
+
+def test_doctor_reports_wrong_python_instead_of_crashing(monkeypatch):
+    real_import = doctor.importlib.import_module
+
+    def no_cv2(name, *a, **k):
+        if name == "cv2":
+            raise ModuleNotFoundError("No module named 'cv2'")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(doctor.importlib, "import_module", no_cv2)
+    monkeypatch.setattr(doctor, "in_venv", lambda: False)
+    args = Namespace(model=None, quick=True, port=free_port(), phone=True, phone_port=8443, cameras=False)
+    checks = doctor.run_checks(args)
+    assert [c.name for c in checks] == ["Python", "Packages"]   # stops before anything needs the packages
+    assert "not the project's .venv" in checks[0].detail
+    assert checks[1].status == doctor.FAIL and "opencv-python" in checks[1].detail
+    assert r".venv\Scripts" in checks[1].fix

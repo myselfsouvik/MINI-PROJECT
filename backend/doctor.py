@@ -44,13 +44,36 @@ class Check:
 def check_python() -> Check:
     v = sys.version_info
     text = f"{v.major}.{v.minor}.{v.micro}"
+    venv = in_venv()
+    if not venv and project_python():
+        return Check("Python", WARN, f"{text} (not the project's .venv)",
+                     r"Run .\.venv\Scripts\Activate.ps1 first, then run this again.")
     if (v.major, v.minor) < (3, 10):
         return Check("Python", FAIL, text, "Install Python 3.11 and recreate the venv.")
     if (v.major, v.minor) > (3, 12):
         return Check("Python", WARN, text, "Tested with 3.11; if a package fails to install, use 3.11.")
-    venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
     return Check("Python", OK if venv else WARN, text + (" (venv)" if venv else " (no venv)"),
-                 "" if venv else "Activate the project venv: .venv\\Scripts\\activate")
+                 "" if venv else r"Activate the project venv: .\.venv\Scripts\Activate.ps1")
+
+
+def in_venv() -> bool:
+    return sys.prefix != getattr(sys, "base_prefix", sys.prefix)
+
+
+def project_python() -> Path | None:
+    """The project's own Python (.venv), if there is one."""
+    for rel in (".venv/Scripts/python.exe", ".venv/bin/python"):
+        if (ROOT / rel).is_file():
+            return ROOT / rel
+    return None
+
+
+def packages_fix() -> str:
+    """Usually the packages are fine and the wrong Python was used: say so first."""
+    if not in_venv() and project_python():
+        return (r"This is not the project's Python. Run .\.venv\Scripts\Activate.ps1 first, "
+                r"or use .\.venv\Scripts\python -m backend.doctor")
+    return "pip install -r requirements.txt"
 
 
 def check_packages() -> list[Check]:
@@ -62,8 +85,7 @@ def check_packages() -> list[Check]:
         except Exception:
             missing.append(pip_name)
     if missing:
-        return [Check("Packages", FAIL, "missing: " + ", ".join(missing),
-                      "pip install -r requirements.txt")]
+        return [Check("Packages", FAIL, "missing: " + ", ".join(missing), packages_fix())]
     return [Check("Packages", OK, ", ".join(f"{m} {v}" for m, v in out[:4]) + f" (+{len(out) - 4} more)")]
 
 
@@ -142,11 +164,15 @@ def check_port(port: int, what: str) -> Check:
 
 
 def check_network(phone: bool) -> Check:
-    from backend.phone import lan_ips
+    from backend.phone import lan_ips, tailscale_ips
 
     ips = lan_ips()
+    ts = tailscale_ips()
+    extra = f"; Tailscale {', '.join(ts)}" if ts else ""
     if ips:
-        return Check("Wi-Fi", OK, "address " + ", ".join(ips))
+        return Check("Wi-Fi", OK, "address " + ", ".join(ips) + extra)
+    if ts:
+        return Check("Wi-Fi", OK, "no Wi-Fi address" + extra, "Phones can still connect through Tailscale.")
     return Check("Wi-Fi", WARN if phone else OK, "no Wi-Fi address",
                  "Phones need the laptop on Wi-Fi or a phone hotspot. USB phone cameras still work."
                  if phone else "")
@@ -164,6 +190,27 @@ def check_firewall(port: int) -> Check | None:
     if "Public" in profile:
         fix = "Set this network to Private (Settings > Network & internet), then " + fix[0].lower() + fix[1:]
     return Check("Firewall", FAIL, f"Windows Firewall blocks phones on port {port}", fix)
+
+
+def check_tailscale_firewall(port: int) -> Check | None:
+    """
+    Tailscale is its own network to Windows, often Public, so the Wi-Fi firewall rule
+    doesn't cover it. None when Tailscale is off or the firewall can't be read.
+    """
+    from backend.phone import firewall_status, tailscale_firewall_fix_command, tailscale_interface
+
+    iface = tailscale_interface()
+    if not iface:
+        return None
+    allowed, profile = firewall_status(port, iface)
+    if allowed is None:
+        return None
+    if allowed:
+        return Check("Tailscale", OK, f"phones on other networks can reach port {port}")
+    return Check("Tailscale", WARN,
+                 f"Windows Firewall blocks port {port} on the Tailscale network ({profile or 'unknown'})",
+                 "In PowerShell as Administrator (opens it to Tailscale devices only): "
+                 + tailscale_firewall_fix_command([port], iface))
 
 
 def check_cameras() -> Check:
@@ -191,13 +238,13 @@ def check_demo_video(path: Path) -> Check:
 
 
 def run_checks(args) -> list[Check]:
-    from backend.app import AppSettings
-
-    s = AppSettings()
     checks = [check_python(), *check_packages()]
     if checks[-1].status == FAIL:          # nothing else can be checked without the packages
         return checks
-    checks += check_model(Path(args.model), speed_test=not args.quick)
+    from backend.app import AppSettings    # needs the packages, so only after they are checked
+
+    s = AppSettings()
+    checks += check_model(Path(args.model or s.model_path), speed_test=not args.quick)
     checks.append(check_behaviour_model(Path(s.behaviour_model_path)))
     checks.append(check_writable(Path(s.storage_dir)))
     checks.append(check_port(args.port, "dashboard"))
@@ -206,6 +253,9 @@ def run_checks(args) -> list[Check]:
         fw = check_firewall(args.phone_port)
         if fw:
             checks.append(fw)
+        ts_fw = check_tailscale_firewall(args.phone_port)
+        if ts_fw:
+            checks.append(ts_fw)
     checks.append(check_network(args.phone))
     if args.cameras:
         checks.append(check_cameras())
@@ -216,14 +266,13 @@ def run_checks(args) -> list[Check]:
 
 
 def main(argv=None) -> int:
-    from backend.app import AppSettings
-
+    # No backend imports here: they need the packages this script is meant to check.
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cameras", action="store_true", help="also look for webcams (turns them on briefly)")
     p.add_argument("--phone", action="store_true", help="also check what phones need")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--phone-port", type=int, default=8443)
-    p.add_argument("--model", default=AppSettings.model_path)
+    p.add_argument("--model", default=None, help="detector weights (default: the app's model)")
     p.add_argument("--quick", action="store_true", help="skip the speed test")
     args = p.parse_args(argv)
 

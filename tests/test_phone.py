@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import AppSettings, create_app
 from backend.cameras import PushCameraSource
+from backend import phone
 from backend.phone import ensure_certificate, firewall_fix_command, firewall_status, qr_svg
 from tests.test_api import wait_for
 
@@ -97,6 +98,7 @@ def test_phone_link_disabled_by_default(tmp_path):
 
 def test_phone_link_contains_token(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: [])
     with TestClient(make_app(tmp_path), client=LOCAL) as c:
         info = c.get("/api/phone-link").json()
         assert info["urls"] == [f"https://192.168.1.20:8443/phone?token={TOKEN}"]
@@ -105,6 +107,42 @@ def test_phone_link_contains_token(tmp_path, monkeypatch):
     # Another device can't read the link (it contains the token) without the token
     with TestClient(make_app(tmp_path), client=REMOTE) as remote:
         assert remote.get("/api/phone-link").status_code == 401
+
+
+def test_phone_link_offers_tailscale(tmp_path, monkeypatch):
+    monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: ["100.101.102.103"])
+    with TestClient(make_app(tmp_path), client=LOCAL) as c:
+        info = c.get("/api/phone-link").json()
+        assert [n["kind"] for n in info["networks"]] == ["wifi", "tailscale"]
+        ts = info["networks"][1]
+        assert ts["url"] == f"https://100.101.102.103:8443/phone?token={TOKEN}"
+        assert info["urls"] == [n["url"] for n in info["networks"]]
+        assert c.get(ts["qr_url"]).status_code == 200
+        assert c.get("/api/phone-link/qr.svg?index=2").status_code == 404
+
+
+def test_tailscale_ips_from_interface_names(monkeypatch):
+    monkeypatch.setattr(phone, "_interface_ips", lambda: {
+        "Wi-Fi": ["192.168.1.20"], "Tailscale": ["100.101.102.103"], "Hotspot": ["100.70.0.9"]})
+    monkeypatch.setattr(phone, "_tailscale_cli_ips", lambda: [])
+    # Only the interface named Tailscale counts, not any address in the 100.64/10 range
+    assert phone.tailscale_ips() == ["100.101.102.103"]
+
+
+def test_tailscale_ips_from_cli_and_off(monkeypatch):
+    monkeypatch.setattr(phone, "_interface_ips", lambda: {"Wi-Fi": ["192.168.1.20"]})
+    monkeypatch.setattr(phone, "_tailscale_cli_ips", lambda: ["100.64.0.5", "not-an-ip"])
+    assert phone.tailscale_ips() == ["100.64.0.5"]
+    monkeypatch.setattr(phone, "_tailscale_cli_ips", lambda: [])
+    assert phone.tailscale_ips() == []
+
+
+def test_lan_ips_leaves_out_tailscale(monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [
+        (None, None, None, None, ("192.168.1.20", 0)), (None, None, None, None, ("100.101.102.103", 0))])
+    assert "100.101.102.103" not in phone.lan_ips()
 
 
 def test_phone_page_is_public_but_websocket_needs_token(tmp_path):
@@ -192,3 +230,57 @@ def test_firewall_status_skipped_off_windows(monkeypatch):
 def test_firewall_fix_command_is_private_only():
     cmd = firewall_fix_command(8443)
     assert "-LocalPort 8443" in cmd and "-Profile Private" in cmd and "Inbound" in cmd
+
+
+def test_firewall_status_can_check_one_network(monkeypatch):
+    import subprocess
+    import sys
+
+    seen = {}
+
+    def fake_run(cmd, **k):
+        seen["script"] = cmd[-1]
+        return subprocess.CompletedProcess(cmd, 0, stdout="blocked:Public\n")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert firewall_status(8443, "Tailscale") == (False, "Public")
+    assert "$iface = 'Tailscale'" in seen["script"]
+
+
+def test_tailscale_firewall_rule_only_opens_tailscale():
+    cmd = phone.tailscale_firewall_fix_command([8443, 8000])
+    assert "-LocalPort 8443,8000" in cmd and "Inbound" in cmd
+    # Any profile, but only on the Tailscale adapter and only from Tailscale addresses
+    assert "-Profile Any" in cmd and "-InterfaceAlias 'Tailscale'" in cmd and "-RemoteAddress 100.64.0.0/10" in cmd
+
+
+def test_server_warns_when_tailscale_is_blocked(monkeypatch, capsys):
+    from backend import server
+
+    monkeypatch.setattr(phone, "tailscale_interface", lambda: "Tailscale")
+    monkeypatch.setattr(phone, "firewall_status", lambda port, iface=None: (port != 8443, "Public"))
+    server.warn_tailscale_firewall([8443, 8000])
+    out = capsys.readouterr().out
+    assert "blocking the Tailscale network (port 8443)" in out and "-LocalPort 8443 " in out
+
+    monkeypatch.setattr(phone, "tailscale_interface", lambda: None)   # Tailscale off: say nothing
+    server.warn_tailscale_firewall([8443])
+    assert capsys.readouterr().out == ""
+
+
+def test_phone_link_flags_address_newer_than_certificate(tmp_path, monkeypatch):
+    # The certificate is made at start for the Wi-Fi address only; Tailscale comes on later.
+    ensure_certificate(tmp_path / "storage" / "certs", ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: ["100.101.102.103"])
+    app = make_app(tmp_path)
+    with TestClient(app, client=LOCAL) as c:
+        nets = c.get("/api/phone-link").json()["networks"]
+        assert [n["needs_restart"] for n in nets] == [False, True]
+
+
+def test_certificate_ips(tmp_path):
+    assert phone.certificate_ips(tmp_path) is None
+    ensure_certificate(tmp_path, ["192.168.1.20", "100.101.102.103"])
+    assert {"192.168.1.20", "100.101.102.103", "127.0.0.1"} <= phone.certificate_ips(tmp_path)

@@ -277,7 +277,7 @@ class CameraSource:
                     f"for a USB phone, make sure the DroidCam/Iriun PC client is running.")
         if self.kind == "stream":
             return (f"Could not open stream {self.value}. Check the phone and laptop are on the "
-                    f"same Wi-Fi and the URL opens in a browser.")
+                    f"same Wi-Fi (or both on Tailscale) and the URL opens in a browser.")
         return f"Could not open video file {self.value}."
 
     def _connect(self) -> None:

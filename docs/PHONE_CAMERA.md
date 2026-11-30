@@ -12,6 +12,7 @@ python -m backend.camera_test --source 1 --detect # try one, with dog detection
 | A. DroidCam / Iriun over **USB (Type-C)** | Yes | The demo: steady and no lag | Webcam number, e.g. `1` |
 | B. IP Webcam / DroidCam over **Wi-Fi** | No | Walking around, phone on a stand | URL, e.g. `http://192.168.1.5:8080/video` |
 | C. Phone **browser** (QR code) ⭐ | No | No app to install, quickest to set up | Connects itself |
+| D. B or C over **Tailscale** | No | Phone and laptop on different networks | Same as B / C, with a `100.x` address |
 
 > **Why not Bluetooth?** Bluetooth carries roughly 1–2 Mbps, not enough for live video, and there's no standard Bluetooth webcam mode. USB and Wi-Fi do the job properly.
 
@@ -61,6 +62,31 @@ Uses **DroidCam** (Android + iPhone) or **Iriun Webcam** (Android + iPhone). Bot
 
 The QR link contains an access token, so only people who can see the laptop screen can connect. Up to 4 phones at once; each appears as its own camera. **Flip** switches between back and front cameras. Keep the screen on (the page tries to stop it from sleeping).
 
+## D. Phone and laptop on different networks (Tailscale)
+
+Options B and C need both devices on the same network. When they can't be (the phone on mobile data, the laptop on college Wi-Fi, a teammate at home), use **Tailscale**. It's a free private network that connects your own devices wherever they are. Nothing is opened to the public internet.
+
+1. Make one free account at [tailscale.com](https://tailscale.com) (the team can share it).
+2. Install Tailscale on the **laptop** (Windows app) and on the **phone** (Play Store / App Store). Sign in with the same account on both and switch it **on**.
+3. Each device gets an address that starts with `100.`, e.g. `100.101.102.103`. It works from any network.
+4. Start DogWatch **after** Tailscale is on, so the HTTPS certificate covers the new address:
+   ```bash
+   python -m backend.server --phone
+   ```
+   The server prints a `Tailscale (phones on any network): https://100.x.x.x:8443/phone?token=…` line.
+5. Connect the phone:
+   - **QR code (option C):** on the **Cameras** page pick **Phone**, switch to **Any network (Tailscale)** above the QR code, and scan it.
+   - **IP Webcam / DroidCam (option B):** type the **phone's** Tailscale address (shown in the Tailscale app) instead of the Wi-Fi one, e.g. `100.88.1.4`.
+
+**Teammates watching the dashboard from their own laptops** install Tailscale too (same account), then start the server with `--host 0.0.0.0`. It prints a `Dashboard over Tailscale: http://100.x.x.x:8000/?token=…` link to send them.
+
+Things to know:
+- **Slower than the same Wi-Fi.** Expect more lag and a lower frame rate, especially on mobile data. Lower the phone's resolution (640×480 is enough).
+- **Mobile data.** Live video uses a lot of it, roughly 0.5–1 GB an hour.
+- **Windows Firewall** treats Tailscale as its own network, often set to **Public**, so the rule that lets phones in on your Wi-Fi doesn't cover it. The server checks this at startup. If it's blocked, the server prints a `!! Windows Firewall is blocking the Tailscale network` warning with a one-time command to run in PowerShell **as Administrator**. That rule only accepts connections that arrive on the Tailscale adapter from Tailscale addresses (`100.64.0.0/10`), so it opens nothing on your Wi-Fi or any public network. Don't switch Tailscale to Private just to get around it. To check before starting: `python -m backend.doctor --phone` shows a **Tailscale** line, with the same command if it's blocked.
+- **Tailscale itself** lets your own devices reach each other by default. If someone changed the account's access rules (ACLs) or turned off *Allow incoming connections* in the Windows Tailscale menu, switch it back on.
+- For the final demo, USB (option A) or the phone hotspot is still the most reliable. Keep Tailscale for when the devices really are apart.
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -72,4 +98,6 @@ The QR link contains an access token, so only people who can see the laptop scre
 | Phone screen turns off and stream stops | Keep the app in the foreground and disable screen timeout / battery saver. |
 | QR page says "must be opened with https://" | Use the QR code / link from the laptop (it starts with `https://` and port 8443). |
 | QR page loads forever | Same Wi-Fi? Allowed Python through the Windows firewall? Try the phone hotspot. |
+| No "Any network (Tailscale)" switch | Tailscale isn't on for this laptop. Turn it on, restart the server, reload the Cameras page. |
+| Tailscale link doesn't load on the phone | Is Tailscale switched on on the phone, with the same account? Look for the Tailscale firewall warning in the server window and run the command it shows (see option D). |
 | "Camera permission was denied" | Browser settings → Site settings → Camera → allow for the laptop's address, then reload. |

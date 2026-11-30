@@ -31,6 +31,24 @@ from backend.app import AppSettings, create_app  # noqa: E402
 from backend.security import is_local_client, new_token  # noqa: E402
 
 
+def warn_tailscale_firewall(ports: list[int]) -> None:
+    """
+    Windows gives the Tailscale network its own profile, often Public, so a rule that
+    lets phones in on the (Private) Wi-Fi doesn't cover it. Check it on its own.
+    """
+    from backend.phone import firewall_status, tailscale_firewall_fix_command, tailscale_interface
+
+    iface = tailscale_interface()
+    if not ports or not iface:
+        return
+    blocked = [p for p in ports if firewall_status(p, iface)[0] is False]
+    if blocked:
+        print(f"\n  !! Windows Firewall is blocking the Tailscale network (port {', '.join(map(str, blocked))}).")
+        print("     Devices on other networks won't reach this laptop. In PowerShell opened as")
+        print("     Administrator, run once (it opens these ports to Tailscale devices only):")
+        print(f"       {tailscale_firewall_fix_command(blocked, iface)}\n")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Street Dog Monitoring System backend")
     p.add_argument("--host", default="127.0.0.1",
@@ -82,6 +100,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.demo:
         add_demo_zone(app.state.db, demo_video)
 
+    from backend.phone import tailscale_ips
+
+    ts_ips = tailscale_ips() if reachable_from_network else []
     configs = [uvicorn.Config(app, host=args.host, port=args.port, log_level="warning")]
     print(f"\n  Dashboard: http://127.0.0.1:{args.port}    API docs: http://127.0.0.1:{args.port}/docs")
     if Path(args.behaviour_model).is_file():
@@ -93,14 +114,16 @@ def main(argv: list[str] | None = None) -> None:
         from backend.phone import ensure_certificate, firewall_fix_command, firewall_status, lan_ips
 
         ips = lan_ips()
-        cert, key = ensure_certificate(Path(settings.storage_dir) / "certs", ips)
+        cert, key = ensure_certificate(Path(settings.storage_dir) / "certs", ips + ts_ips)
         configs.append(uvicorn.Config(app, host=args.phone_host, port=args.phone_port, log_level="warning",
                                       ssl_certfile=str(cert), ssl_keyfile=str(key)))
         if ips:
             print(f"  Phones: click 'Connect phone' on the dashboard and scan the QR code,")
             print(f"          or open https://{ips[0]}:{args.phone_port}/phone?token={token}")
-        else:
+        elif not ts_ips:
             print("  Phones: no Wi-Fi address found. Connect this laptop to Wi-Fi or a phone hotspot.")
+        if ts_ips:
+            print(f"  Tailscale (phones on any network): https://{ts_ips[0]}:{args.phone_port}/phone?token={token}")
         allowed, profile = firewall_status(args.phone_port)
         if allowed is False:
             print(f"\n  !! Windows Firewall is blocking phones (port {args.phone_port}); the QR code will")
@@ -115,6 +138,11 @@ def main(argv: list[str] | None = None) -> None:
     elif token:
         print(f"  Other devices need the access token:  ?token={token}")
         print(f"  e.g. http://<this-laptop's-IP>:{args.port}/?token={token}")
+    if token and ts_ips and not is_local_client(args.host):
+        print(f"  Dashboard over Tailscale: http://{ts_ips[0]}:{args.port}/?token={token}")
+    if ts_ips:
+        warn_tailscale_firewall(([args.phone_port] if args.phone else [])
+                                + ([args.port] if not is_local_client(args.host) else []))
     print()
 
     if args.open:

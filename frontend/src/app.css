@@ -259,6 +259,7 @@ input:focus, select:focus { border-color: var(--blue); outline: none; box-shadow
 @media (max-width: 1000px) { .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .add-panel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-2); display: grid; gap: 10px; }
 .add-status { min-height: 1.5em; font-size: 13px; }
+.net-pick { margin-bottom: 12px; }
 .qr { display: flex; gap: 18px; align-items: start; flex-wrap: wrap; }
 .qr img { background: #fff; padding: 8px; border-radius: var(--r-control); border: 1px solid var(--line); flex: none; }
 .qr ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
