@@ -230,3 +230,57 @@ def test_firewall_status_skipped_off_windows(monkeypatch):
 def test_firewall_fix_command_is_private_only():
     cmd = firewall_fix_command(8443)
     assert "-LocalPort 8443" in cmd and "-Profile Private" in cmd and "Inbound" in cmd
+
+
+def test_firewall_status_can_check_one_network(monkeypatch):
+    import subprocess
+    import sys
+
+    seen = {}
+
+    def fake_run(cmd, **k):
+        seen["script"] = cmd[-1]
+        return subprocess.CompletedProcess(cmd, 0, stdout="blocked:Public\n")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert firewall_status(8443, "Tailscale") == (False, "Public")
+    assert "$iface = 'Tailscale'" in seen["script"]
+
+
+def test_tailscale_firewall_rule_only_opens_tailscale():
+    cmd = phone.tailscale_firewall_fix_command([8443, 8000])
+    assert "-LocalPort 8443,8000" in cmd and "Inbound" in cmd
+    # Any profile, but only on the Tailscale adapter and only from Tailscale addresses
+    assert "-Profile Any" in cmd and "-InterfaceAlias 'Tailscale'" in cmd and "-RemoteAddress 100.64.0.0/10" in cmd
+
+
+def test_server_warns_when_tailscale_is_blocked(monkeypatch, capsys):
+    from backend import server
+
+    monkeypatch.setattr(phone, "tailscale_interface", lambda: "Tailscale")
+    monkeypatch.setattr(phone, "firewall_status", lambda port, iface=None: (port != 8443, "Public"))
+    server.warn_tailscale_firewall([8443, 8000])
+    out = capsys.readouterr().out
+    assert "blocking the Tailscale network (port 8443)" in out and "-LocalPort 8443 " in out
+
+    monkeypatch.setattr(phone, "tailscale_interface", lambda: None)   # Tailscale off: say nothing
+    server.warn_tailscale_firewall([8443])
+    assert capsys.readouterr().out == ""
+
+
+def test_phone_link_flags_address_newer_than_certificate(tmp_path, monkeypatch):
+    # The certificate is made at start for the Wi-Fi address only; Tailscale comes on later.
+    ensure_certificate(tmp_path / "storage" / "certs", ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: ["100.101.102.103"])
+    app = make_app(tmp_path)
+    with TestClient(app, client=LOCAL) as c:
+        nets = c.get("/api/phone-link").json()["networks"]
+        assert [n["needs_restart"] for n in nets] == [False, True]
+
+
+def test_certificate_ips(tmp_path):
+    assert phone.certificate_ips(tmp_path) is None
+    ensure_certificate(tmp_path, ["192.168.1.20", "100.101.102.103"])
+    assert {"192.168.1.20", "100.101.102.103", "127.0.0.1"} <= phone.certificate_ips(tmp_path)

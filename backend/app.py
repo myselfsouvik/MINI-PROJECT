@@ -77,7 +77,7 @@ from backend.alerts import ALERT_TYPES
 from backend.audio import MicAudio, PushAudio
 from backend.classifier import DogClassifier
 from backend.cameras import PHONE_APPS, CameraSource, PushCameraSource, list_local_cameras, phone_url
-from backend.phone import lan_ips, qr_svg, tailscale_ips
+from backend.phone import certificate_ips, lan_ips, qr_svg, tailscale_ips
 from backend.db import Database
 from backend.features import BehaviourModel
 from backend.housekeeping import MIN_DAYS, AutoCleaner, cleanup as clean_storage, usage as storage_usage
@@ -429,8 +429,12 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
             return []
         token = f"?token={settings.access_token}" if settings.access_token else ""
         addrs = [("wifi", ip) for ip in lan_ips()] + [("tailscale", ip) for ip in tailscale_ips()]
+        covered = certificate_ips(Path(settings.storage_dir) / "certs")
         return [{"kind": kind, "ip": ip, "url": f"https://{ip}:{settings.phone_port}/phone{token}",
-                 "qr_url": f"/api/phone-link/qr.svg?index={i}"} for i, (kind, ip) in enumerate(addrs)]
+                 "qr_url": f"/api/phone-link/qr.svg?index={i}",
+                 # New address since the server started: the phone gets an extra certificate warning.
+                 "needs_restart": covered is not None and ip not in covered}
+                for i, (kind, ip) in enumerate(addrs)]
 
     def phone_links() -> list[str]:
         return [n["url"] for n in phone_networks()]

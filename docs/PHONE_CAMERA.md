@@ -83,7 +83,8 @@ Options B and C need both devices on the same network. When they can't be (the p
 Things to know:
 - **Slower than the same Wi-Fi.** Expect more lag and a lower frame rate, especially on mobile data. Lower the phone's resolution (640×480 is enough).
 - **Mobile data.** Live video uses a lot of it, roughly 0.5–1 GB an hour.
-- **Windows Firewall** may treat the Tailscale network as Public. If the QR page doesn't load, allow Python on that network, or run the firewall command the server prints.
+- **Windows Firewall** treats Tailscale as its own network, often set to **Public**, so the rule that lets phones in on your Wi-Fi doesn't cover it. The server checks this at startup. If it's blocked, the server prints a `!! Windows Firewall is blocking the Tailscale network` warning with a one-time command to run in PowerShell **as Administrator**. That rule only accepts connections that arrive on the Tailscale adapter from Tailscale addresses (`100.64.0.0/10`), so it opens nothing on your Wi-Fi or any public network. Don't switch Tailscale to Private just to get around it. To check before starting: `python -m backend.doctor --phone` shows a **Tailscale** line, with the same command if it's blocked.
+- **Tailscale itself** lets your own devices reach each other by default. If someone changed the account's access rules (ACLs) or turned off *Allow incoming connections* in the Windows Tailscale menu, switch it back on.
 - For the final demo, USB (option A) or the phone hotspot is still the most reliable. Keep Tailscale for when the devices really are apart.
 
 ## Troubleshooting
@@ -98,5 +99,5 @@ Things to know:
 | QR page says "must be opened with https://" | Use the QR code / link from the laptop (it starts with `https://` and port 8443). |
 | QR page loads forever | Same Wi-Fi? Allowed Python through the Windows firewall? Try the phone hotspot. |
 | No "Any network (Tailscale)" switch | Tailscale isn't on for this laptop. Turn it on, restart the server, reload the Cameras page. |
-| Tailscale link doesn't load on the phone | Is Tailscale switched on on the phone, with the same account? Check the firewall (see option D). |
+| Tailscale link doesn't load on the phone | Is Tailscale switched on on the phone, with the same account? Look for the Tailscale firewall warning in the server window and run the command it shows (see option D). |
 | "Camera permission was denied" | Browser settings → Site settings → Camera → allow for the laptop's address, then reload. |

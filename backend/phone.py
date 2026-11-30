@@ -155,6 +155,23 @@ def ensure_certificate(cert_dir: Path, ips: list[str]) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+def certificate_ips(cert_dir: Path) -> set[str] | None:
+    """
+    IP addresses the phone certificate in ``cert_dir`` covers, or None when there is no
+    readable certificate. The server loads the certificate once at start, so an address
+    that appears later (Tailscale switched on afterwards) isn't covered until a restart.
+    """
+    from cryptography import x509
+
+    cert_file = Path(cert_dir) / "phone-cert.pem"
+    try:
+        cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        return {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+    except Exception:
+        return None
+
+
 FIREWALL_RULE_NAME = "DogWatch phone camera"
 
 # Is there an enabled inbound Allow rule for this TCP port, or for this Python program,
@@ -163,9 +180,14 @@ FIREWALL_RULE_NAME = "DogWatch phone camera"
 # cmdlets are slow and partly need admin).
 _FIREWALL_PS = r"""
 $ErrorActionPreference = 'Stop'
-$port = {port}; $exe = '{exe}'
+$port = {port}; $exe = '{exe}'; $iface = '{iface}'
 $fw = New-Object -ComObject HNetCfg.FwPolicy2
 $cur = $fw.CurrentProfileTypes          # bitmask: 1 Domain, 2 Private, 4 Public
+if ($iface) {{
+    # Only the profile of this one network (e.g. Tailscale), not every network the laptop is on.
+    $cat = "$((Get-NetConnectionProfile -InterfaceAlias $iface).NetworkCategory)"
+    $cur = switch ($cat) {{ 'Private' {{ 2 }} 'DomainAuthenticated' {{ 1 }} default {{ 4 }} }}
+}}
 if (-not $fw.FirewallEnabled($cur -band 7)) {{ 'allowed'; exit }}
 function Has-Port($list) {{
     foreach ($p in "$list".Split(',')) {{
@@ -188,9 +210,15 @@ if ($ok) {{ 'allowed' }} else {{ 'blocked:' + ($names -join ',') }}
 """
 
 
-def firewall_status(port: int) -> tuple[bool | None, str]:
+def tailscale_interface() -> str | None:
+    """Name of the Tailscale network adapter ("Tailscale" on Windows), or None."""
+    return next((name for name in _interface_ips() if "tailscale" in name.lower()), None)
+
+
+def firewall_status(port: int, interface: str | None = None) -> tuple[bool | None, str]:
     """
     (allowed, network_profile) for phones reaching ``port`` through Windows Firewall.
+    With ``interface`` (e.g. "Tailscale") only that network's profile is checked.
     allowed is None when it can't be checked (not Windows, PowerShell missing, timeout).
     """
     import subprocess
@@ -199,7 +227,8 @@ def firewall_status(port: int) -> tuple[bool | None, str]:
     if sys.platform != "win32":
         return None, ""
     exe = getattr(sys, "_base_executable", sys.executable)
-    script = _FIREWALL_PS.format(port=int(port), exe=exe.replace("'", "''"))
+    script = _FIREWALL_PS.format(port=int(port), exe=exe.replace("'", "''"),
+                                 iface=(interface or "").replace("'", "''"))
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                              capture_output=True, text=True, timeout=20,
@@ -217,6 +246,19 @@ def firewall_fix_command(port: int) -> str:
     """One-line admin PowerShell command that lets phones on Private networks reach ``port``."""
     return (f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME} (TCP {port})' -Direction Inbound "
             f"-Protocol TCP -LocalPort {port} -Action Allow -Profile Private")
+
+
+def tailscale_firewall_fix_command(ports: list[int], interface: str = "Tailscale") -> str:
+    """
+    One-line admin PowerShell command that lets devices on Tailscale reach ``ports``,
+    whatever profile Windows gave that network. It is limited to the Tailscale adapter
+    and to Tailscale addresses, so it opens nothing on the Wi-Fi or other networks.
+    """
+    port_list = ",".join(str(int(p)) for p in ports)
+    name = interface.replace("'", "''")
+    return (f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME} over Tailscale' -Direction Inbound "
+            f"-Protocol TCP -LocalPort {port_list} -Action Allow -Profile Any "
+            f"-InterfaceAlias '{name}' -RemoteAddress {TAILSCALE_NET}")
 
 
 def qr_svg(text: str) -> str:

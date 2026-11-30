@@ -138,6 +138,9 @@ function Phone({ onAdded }) {
                 <li>Tap <b>Start camera</b>. It shows up here by itself.</li>
               </ol>
               <p className="muted small">Or type <code>{link.url}</code> in the phone browser.</p>
+              {link.needs_restart
+                ? <p className="warn small">New address since DogWatch started. Restart DogWatch so the phone accepts it.</p>
+                : null}
               {!kinds.includes("tailscale")
                 ? <p className="muted small">Phone on another network? Install Tailscale on both, then reload.</p>
                 : null}

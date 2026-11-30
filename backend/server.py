@@ -31,6 +31,24 @@ from backend.app import AppSettings, create_app  # noqa: E402
 from backend.security import is_local_client, new_token  # noqa: E402
 
 
+def warn_tailscale_firewall(ports: list[int]) -> None:
+    """
+    Windows gives the Tailscale network its own profile, often Public, so a rule that
+    lets phones in on the (Private) Wi-Fi doesn't cover it. Check it on its own.
+    """
+    from backend.phone import firewall_status, tailscale_firewall_fix_command, tailscale_interface
+
+    iface = tailscale_interface()
+    if not ports or not iface:
+        return
+    blocked = [p for p in ports if firewall_status(p, iface)[0] is False]
+    if blocked:
+        print(f"\n  !! Windows Firewall is blocking the Tailscale network (port {', '.join(map(str, blocked))}).")
+        print("     Devices on other networks won't reach this laptop. In PowerShell opened as")
+        print("     Administrator, run once (it opens these ports to Tailscale devices only):")
+        print(f"       {tailscale_firewall_fix_command(blocked, iface)}\n")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Street Dog Monitoring System backend")
     p.add_argument("--host", default="127.0.0.1",
@@ -122,6 +140,9 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  e.g. http://<this-laptop's-IP>:{args.port}/?token={token}")
     if token and ts_ips and not is_local_client(args.host):
         print(f"  Dashboard over Tailscale: http://{ts_ips[0]}:{args.port}/?token={token}")
+    if ts_ips:
+        warn_tailscale_firewall(([args.phone_port] if args.phone else [])
+                                + ([args.port] if not is_local_client(args.host) else []))
     print()
 
     if args.open:
