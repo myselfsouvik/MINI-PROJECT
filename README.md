@@ -81,7 +81,7 @@ start.bat --source 1              # also watch webcam / USB phone number 1
 python -m backend.doctor          # (inside .venv) checks Python, packages, model speed, ports, Wi-Fi; says what to fix
 ```
 
-Phones on the same Wi-Fi can join as cameras by scanning the QR code on the **Cameras** page.
+Phones on the same Wi-Fi can join as cameras by scanning the QR code on the **Cameras** page. On different networks, use Tailscale (see [docs/PHONE_CAMERA.md](docs/PHONE_CAMERA.md), option D).
 
 **If something goes wrong:** delete the `.venv` folder and start again. If the install fails on a very new Python
 (3.13 or later), install Python 3.11 and delete `.venv`. On Ubuntu/Debian, `sudo apt install python3-venv` first.

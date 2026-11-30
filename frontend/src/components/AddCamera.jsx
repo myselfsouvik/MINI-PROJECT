@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, withToken } from "../lib/api.js";
 import { useLive } from "../hooks/live.jsx";
 
+const NET_NAME = { wifi: "Same Wi-Fi", tailscale: "Any network (Tailscale)" };
+
 const CHOICES = [
   { key: "webcam", title: "Laptop webcam", text: "The camera built into this laptop, or one plugged in by USB." },
   { key: "phone", title: "Phone", text: "Scan a code with the phone. Its camera streams over Wi-Fi." },
@@ -84,6 +86,7 @@ function Phone({ onAdded }) {
   const [info, setInfo] = useState(null);
   const [ip, setIp] = useState("");
   const [app, setApp] = useState("ipwebcam");
+  const [net, setNet] = useState(null);
   const { busy, error, run } = useAdding();
   const { sources } = useLive();
   const phones = (sources || []).filter((s) => s.kind === "phone").map((s) => s.id).join(",");
@@ -103,24 +106,46 @@ function Phone({ onAdded }) {
     run("Connecting to the phone…", async () => onAdded(await api("/api/sources/phone", { method: "POST", body: { ip: ip.trim(), app } })));
   };
 
+  // Older servers send only `urls`: treat them all as Wi-Fi links.
+  const networks = info?.networks || (info?.urls || []).map((url, i) => ({ kind: "wifi", url, qr_url: `/api/phone-link/qr.svg?index=${i}` }));
+  const kinds = [...new Set(networks.map((n) => n.kind))];
+  const kind = kinds.includes(net) ? net : kinds[0];
+  const link = networks.find((n) => n.kind === kind);
+
   return (
     <div className="add-panel">
       <h3>Connect a phone</h3>
-      {info && info.enabled && info.urls.length ? (
-        <div className="qr">
-          <img src={withToken(info.qr_url)} alt="QR code that opens the phone camera page" width="168" height="168" />
-          <div>
-            <ol>
-              <li>Join the phone to the same Wi-Fi as this laptop.</li>
-              <li>Scan the code with the phone camera.</li>
-              <li>Accept the security warning. The laptop uses its own certificate.</li>
-              <li>Tap <b>Start camera</b>. It shows up here by itself.</li>
-            </ol>
-            <p className="muted small">Or type <code>{info.urls[0]}</code> in the phone browser.</p>
+      {info && info.enabled && link ? (
+        <>
+          {kinds.length > 1 ? (
+            <div className="segmented net-pick" role="radiogroup" aria-label="Phone network">
+              {kinds.map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={k === kind} onClick={() => setNet(k)}>
+                  {NET_NAME[k]}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="qr">
+            <img src={withToken(link.qr_url)} alt="QR code that opens the phone camera page" width="168" height="168" />
+            <div>
+              <ol>
+                {kind === "tailscale"
+                  ? <li>Turn on <b>Tailscale</b> on the phone, same account as this laptop.</li>
+                  : <li>Join the phone to the same Wi-Fi as this laptop.</li>}
+                <li>Scan the code with the phone camera.</li>
+                <li>Accept the security warning. The laptop uses its own certificate.</li>
+                <li>Tap <b>Start camera</b>. It shows up here by itself.</li>
+              </ol>
+              <p className="muted small">Or type <code>{link.url}</code> in the phone browser.</p>
+              {!kinds.includes("tailscale")
+                ? <p className="muted small">Phone on another network? Install Tailscale on both, then reload.</p>
+                : null}
+            </div>
           </div>
-        </div>
+        </>
       ) : info && info.enabled ? (
-        <p className="error">This laptop has no Wi-Fi address. Connect it to Wi-Fi or a phone hotspot, then reload.</p>
+        <p className="error">This laptop has no network address. Connect it to Wi-Fi, a phone hotspot or Tailscale, then reload.</p>
       ) : info ? (
         <p className="muted">{info.hint} (<code>start.bat</code> does this already.)</p>
       ) : null}
@@ -128,7 +153,7 @@ function Phone({ onAdded }) {
         <summary>Use a camera app instead (IP Webcam, DroidCam)</summary>
         <form className="row" onSubmit={addApp}>
           <label className="sr-only" htmlFor="phone-ip">Phone IP address</label>
-          <input id="phone-ip" value={ip} onChange={(e) => setIp(e.target.value)} placeholder="Phone IP, e.g. 192.168.1.5" required />
+          <input id="phone-ip" value={ip} onChange={(e) => setIp(e.target.value)} placeholder="Phone IP: 192.168.1.5, or 100.x on Tailscale" required />
           <label className="sr-only" htmlFor="phone-app">App</label>
           <select id="phone-app" value={app} onChange={(e) => setApp(e.target.value)}>
             <option value="ipwebcam">IP Webcam</option>

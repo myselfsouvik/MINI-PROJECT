@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import AppSettings, create_app
 from backend.cameras import PushCameraSource
+from backend import phone
 from backend.phone import ensure_certificate, firewall_fix_command, firewall_status, qr_svg
 from tests.test_api import wait_for
 
@@ -97,6 +98,7 @@ def test_phone_link_disabled_by_default(tmp_path):
 
 def test_phone_link_contains_token(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: [])
     with TestClient(make_app(tmp_path), client=LOCAL) as c:
         info = c.get("/api/phone-link").json()
         assert info["urls"] == [f"https://192.168.1.20:8443/phone?token={TOKEN}"]
@@ -105,6 +107,42 @@ def test_phone_link_contains_token(tmp_path, monkeypatch):
     # Another device can't read the link (it contains the token) without the token
     with TestClient(make_app(tmp_path), client=REMOTE) as remote:
         assert remote.get("/api/phone-link").status_code == 401
+
+
+def test_phone_link_offers_tailscale(tmp_path, monkeypatch):
+    monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: ["100.101.102.103"])
+    with TestClient(make_app(tmp_path), client=LOCAL) as c:
+        info = c.get("/api/phone-link").json()
+        assert [n["kind"] for n in info["networks"]] == ["wifi", "tailscale"]
+        ts = info["networks"][1]
+        assert ts["url"] == f"https://100.101.102.103:8443/phone?token={TOKEN}"
+        assert info["urls"] == [n["url"] for n in info["networks"]]
+        assert c.get(ts["qr_url"]).status_code == 200
+        assert c.get("/api/phone-link/qr.svg?index=2").status_code == 404
+
+
+def test_tailscale_ips_from_interface_names(monkeypatch):
+    monkeypatch.setattr(phone, "_interface_ips", lambda: {
+        "Wi-Fi": ["192.168.1.20"], "Tailscale": ["100.101.102.103"], "Hotspot": ["100.70.0.9"]})
+    monkeypatch.setattr(phone, "_tailscale_cli_ips", lambda: [])
+    # Only the interface named Tailscale counts, not any address in the 100.64/10 range
+    assert phone.tailscale_ips() == ["100.101.102.103"]
+
+
+def test_tailscale_ips_from_cli_and_off(monkeypatch):
+    monkeypatch.setattr(phone, "_interface_ips", lambda: {"Wi-Fi": ["192.168.1.20"]})
+    monkeypatch.setattr(phone, "_tailscale_cli_ips", lambda: ["100.64.0.5", "not-an-ip"])
+    assert phone.tailscale_ips() == ["100.64.0.5"]
+    monkeypatch.setattr(phone, "_tailscale_cli_ips", lambda: [])
+    assert phone.tailscale_ips() == []
+
+
+def test_lan_ips_leaves_out_tailscale(monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [
+        (None, None, None, None, ("192.168.1.20", 0)), (None, None, None, None, ("100.101.102.103", 0))])
+    assert "100.101.102.103" not in phone.lan_ips()
 
 
 def test_phone_page_is_public_but_websocket_needs_token(tmp_path):

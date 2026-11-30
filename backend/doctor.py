@@ -142,11 +142,15 @@ def check_port(port: int, what: str) -> Check:
 
 
 def check_network(phone: bool) -> Check:
-    from backend.phone import lan_ips
+    from backend.phone import lan_ips, tailscale_ips
 
     ips = lan_ips()
+    ts = tailscale_ips()
+    extra = f"; Tailscale {', '.join(ts)}" if ts else ""
     if ips:
-        return Check("Wi-Fi", OK, "address " + ", ".join(ips))
+        return Check("Wi-Fi", OK, "address " + ", ".join(ips) + extra)
+    if ts:
+        return Check("Wi-Fi", OK, "no Wi-Fi address" + extra, "Phones can still connect through Tailscale.")
     return Check("Wi-Fi", WARN if phone else OK, "no Wi-Fi address",
                  "Phones need the laptop on Wi-Fi or a phone hotspot. USB phone cameras still work."
                  if phone else "")

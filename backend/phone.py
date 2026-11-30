@@ -17,8 +17,74 @@ import socket
 from pathlib import Path
 
 
+# Tailscale gives every device an address in 100.64.0.0/10 (the "carrier-grade NAT"
+# range), reachable from any network once both devices are signed in to Tailscale.
+TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _interface_ips() -> dict[str, list[str]]:
+    """{interface name: [IPv4, ...]} using psutil (installed with ultralytics), or {} without it."""
+    try:
+        import psutil
+    except ImportError:
+        return {}
+    try:
+        return {name: [a.address for a in addrs if a.family == socket.AF_INET]
+                for name, addrs in psutil.net_if_addrs().items()}
+    except OSError:
+        return {}
+
+
+def _tailscale_cli_ips() -> list[str]:
+    """Addresses reported by the ``tailscale`` command, if it is installed and running."""
+    import shutil
+    import subprocess
+    import sys
+
+    exe = shutil.which("tailscale")
+    if not exe and sys.platform == "win32":
+        default = Path(r"C:\Program Files\Tailscale\tailscale.exe")
+        exe = str(default) if default.is_file() else None
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=3,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _is_tailscale(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip) in TAILSCALE_NET
+    except ValueError:
+        return False
+
+
+def tailscale_ips() -> list[str]:
+    """
+    This computer's Tailscale addresses (100.x.y.z), or [] when Tailscale is off.
+    Phones and laptops on *other* networks reach this computer through them.
+    """
+    found: list[str] = []
+    ifaces = _interface_ips()
+    named = [ip for name, ips in ifaces.items() if "tailscale" in name.lower() for ip in ips]
+    found += [ip for ip in named if _is_tailscale(ip)]
+    if not found:
+        found += [ip for ip in _tailscale_cli_ips() if _is_tailscale(ip)]
+    if not found and not ifaces:
+        # No psutil and no CLI: fall back to any 100.64/10 address this computer has.
+        try:
+            found += [info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                      if _is_tailscale(info[4][0])]
+        except socket.gaierror:
+            pass
+    return list(dict.fromkeys(found))
+
+
 def lan_ips() -> list[str]:
-    """This computer's IPv4 addresses on the local network, best guess first."""
+    """This computer's IPv4 addresses on the local network (Wi-Fi / Ethernet), best guess first."""
     ips: list[str] = []
     # The address the OS would use to reach the internet (no packet is sent).
     try:
@@ -35,7 +101,7 @@ def lan_ips() -> list[str]:
     out = []
     for ip in ips:
         addr = ipaddress.ip_address(ip)
-        if ip not in out and not addr.is_loopback and not addr.is_link_local:
+        if ip not in out and not addr.is_loopback and not addr.is_link_local and addr not in TAILSCALE_NET:
             out.append(ip)
     return out
 
