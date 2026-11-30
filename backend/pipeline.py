@@ -77,6 +77,7 @@ ZONE_COLOUR = (240, 155, 110)        # soft blue  #6E9BF0
 ZONE_ACTIVE_COLOUR = (59, 69, 209)   # red while a dog is inside  #D1453B
 
 ANNOUNCE_AFTER = 1.0       # seconds a dog must be tracked before "dog appeared" (filters flicker)
+TRACK_CONF = 0.1           # weakest detection the tracker gets (ByteTrack's own low threshold)
 OBSERVATION_EVERY = 1.0    # seconds between stored observations per dog
 SNAPSHOT_EVERY = 2.0       # min seconds between best-crop updates per dog
 
@@ -88,7 +89,7 @@ class PipelineSettings:
     tracker: str = "bytetrack.yaml"
     jpeg_quality: int = 80
     max_fps: float = 0.0          # 0 = as fast as the computer allows
-    imgsz: int = 640              # detector input size; smaller = faster, misses small/far dogs sooner
+    imgsz: int = 960              # detector input size; smaller = faster, misses small/far dogs sooner
     draw_people: bool = True
     draw_trails: bool = True
     draw_zones: bool = True
@@ -108,6 +109,7 @@ class _DogRecord:
     db_id: int | None = None       # database row, made once the track is confirmed as a dog
     rejected: bool = False         # currently judged "not a dog"
     announced: bool = False
+    confirmed: bool = False        # reached the confidence setting at least once
     last_obs: float = 0.0
     last_snap: float = 0.0
     best_conf: float = 0.0
@@ -314,10 +316,13 @@ class Pipeline:
                 wanted = [c for c in (self._person_cls, self._dog_cls) if c is not None]
                 if self.settings.filter_not_dogs:
                     wanted += list(self._other_cls)
+                # The tracker gets weak detections too: a blurry running dog often drops below the
+                # confidence setting for a few frames, and without them its track breaks and it
+                # restarts as a new dog. What counts as a dog still follows the setting (_process).
                 result = self._model.track(
                     frame, persist=True, classes=wanted,
-                    conf=self.settings.confidence, tracker=self.settings.tracker, imgsz=self.settings.imgsz,
-                    verbose=False,
+                    conf=min(self.settings.confidence, TRACK_CONF), tracker=self.settings.tracker,
+                    imgsz=self.settings.imgsz, verbose=False,
                 )[0]
                 dt = time.perf_counter() - t0
                 infer_fps = (1 / dt) if infer_fps == 0 else 0.85 * infer_fps + 0.15 * (1 / max(dt, 1e-6))
@@ -355,6 +360,9 @@ class Pipeline:
                 # Plain Python numbers: numpy types break JSON and SQLite.
                 box = tuple(float(v) for v in box)
                 c, p = int(c), float(p)
+                # Weak detections are only there to keep dog tracks alive (see _run).
+                if c != self._dog_cls and p < s.confidence:
+                    continue
                 if c == self._person_cls:
                     people += 1
                     person_boxes.append(box)
@@ -373,6 +381,12 @@ class Pipeline:
             if is_new:
                 self.health.forget(tid)
             rec = self._record_for(state, is_new, now)
+            # A track counts as a dog once it reaches the confidence setting; after that,
+            # weaker frames only keep it going.
+            if p >= s.confidence:
+                rec.confirmed = True
+            if not rec.confirmed:
+                continue
             if self.health.due(tid, now):
                 other = overlapping_animal(box, p, other_animals) if s.filter_not_dogs else None
                 to_check.append((tid, box, other))

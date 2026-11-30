@@ -376,6 +376,13 @@ class Database:
                 "SELECT snapshot FROM dogs UNION SELECT snapshot FROM events UNION SELECT clip FROM events").fetchall()
         return {r[0] for r in rows if r[0]}
 
+    def forget_files(self, paths: list[str]) -> None:
+        """Clear snapshot / clip paths whose files were deleted (the rows themselves stay)."""
+        with self._lock:
+            for col in ("snapshot", "clip"):
+                self._conn.executemany(f"UPDATE events SET {col} = NULL WHERE {col} = ?", [(p,) for p in paths])
+            self._conn.commit()
+
     def vacuum(self) -> None:
         """Give freed space back to the disk (can take a few seconds on a big database)."""
         with self._lock:

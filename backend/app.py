@@ -104,7 +104,7 @@ class AppSettings:
     storage_dir: str = str(ROOT / "backend" / "storage")
     confidence: float = 0.5
     max_fps: float = 0.0
-    imgsz: int = 640               # detector input size (multiple of 32); see backend/benchmark.py
+    imgsz: int = 960               # detector input size (multiple of 32); 960 finds dogs about twice as far away as 640
     # Video files added through the API must be inside this folder.
     media_dir: str = str(ROOT / "recordings")
     # Other devices on the network must send this token. None = only this computer.
@@ -127,6 +127,9 @@ class AppSettings:
     # Delete dogs, positions, events and their photos/clips older than this many
     # days (checked at start and every hour). None = keep everything.
     keep_days: float | None = None
+    # Size cap for alert photos/clips (storage/alerts): the oldest are deleted
+    # when it is exceeded (checked at start and every 10 minutes). None = no cap.
+    max_alerts_gb: float | None = 5.0
     # Backup demo video, started by POST /api/sources/demo (made if missing).
     demo_video: str = str(ROOT / "recordings" / "demo_street.mp4")
 
@@ -347,8 +350,9 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
     async def lifespan(app: FastAPI):
         servers_running["n"] += 1
         if servers_running["n"] == 1:
-            if settings.keep_days is not None:
-                cleaner["auto"] = AutoCleaner(db, storage, settings.keep_days).start()
+            if settings.keep_days is not None or settings.max_alerts_gb:
+                cap = int(settings.max_alerts_gb * 1e9) if settings.max_alerts_gb else None
+                cleaner["auto"] = AutoCleaner(db, storage, settings.keep_days, max_alert_bytes=cap).start()
             for s in initial_sources or []:
                 try:
                     sid = await asyncio.to_thread(manager.add, s)
@@ -557,7 +561,9 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
         out = storage_usage(db, storage, Path(settings.media_dir))
         auto = cleaner["auto"]
         out["keep_days"] = settings.keep_days
+        out["max_alerts_gb"] = settings.max_alerts_gb
         out["last_auto_cleanup"] = auto.last if auto else None
+        out["last_alert_trim"] = auto.last_trim if auto else None
         out["auto_cleanup_error"] = auto.last_error if auto else None
         return out
 

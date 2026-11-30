@@ -7,7 +7,7 @@ import { resetSetup } from "../lib/setup.js";
 // Everything you can change, grouped by what it affects. Changes apply at once and last until
 // the server restarts (start it with other flags to change the defaults).
 
-const SIZES = [320, 416, 512, 640];
+const SIZES = [320, 416, 512, 640, 960, 1280];
 
 function Toggle({ label, hint, checked, onChange, disabled }) {
   return (

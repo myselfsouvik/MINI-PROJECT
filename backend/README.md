@@ -152,7 +152,8 @@ One page with the numbers (dogs seen, alerts, busiest hour, time resting / walki
 Every alert saves a photo and a short clip, and every dog a photo and one position per second, so a long run adds up (a few demo runs made about 90 MB). The **Storage** panel (or `GET /api/storage`) shows the sizes.
 
 - **Clean up** (`POST /api/storage/cleanup`) deletes dogs not seen for N days with their positions and photos, older positions of other dogs, older events with their photos and clips, and photo/clip files nothing points to. The console asks first and shows what will go (`dry_run`).
-- **Automatic:** `--keep-days 7` (or `AppSettings.keep_days`) runs the same cleanup at start and every hour.
+- **Automatic:** `--keep-days 7` (or `AppSettings.keep_days`) runs the same cleanup at start and every 10 minutes.
+- **Alert size cap (on by default):** alert photos/clips in `storage/alerts` are kept under `--max-alerts-gb` (default 5 GB; `0` = no limit) by deleting the oldest first. The alerts stay in the history, without their photo/clip. Without it a busy camera filled 72 GB in five days.
 - Never deleted: zones, and videos in `recordings/` (uploads and captures). Files are only deleted inside the storage folder's `dogs/` and `alerts/`. Data younger than an hour is never touched.
 
 ## Recording

@@ -102,26 +102,31 @@ function StepDog({ camId, onCamera, onDone }) {
 
 function StepZone({ camId, onDone }) {
   const [saved, setSaved] = useState(null);
+  const [drawing, setDrawing] = useState(false);
   return (
     <>
-      <h2>Mark a place to watch</h2>
+      <h2>Mark a place to watch <span className="muted">(optional)</span></h2>
       <p className="lead">
-        Click the corners of an area on the video, like a school gate or a shop front. When a dog walks in,
-        you get an alert with a photo. This step is optional.
+        DogWatch already watches the whole picture. A zone only adds an alert when a dog walks into one area,
+        like a gate or a shop front.
       </p>
       <div className="stage on-asphalt">
         {saved ? (
           <>
             <LiveFrame sourceId={camId} />
-            <p className="stage-note" role="status">Saved “{saved.name}”. It is outlined on the video; alerts start now.</p>
+            <p className="stage-note" role="status">Saved “{saved.name}”. Alerts start now.</p>
           </>
         ) : (
-          <ZoneDrawer sourceId={camId} drawing defaultName="School gate" onSaved={setSaved} onCancel={onDone} />
+          <ZoneDrawer sourceId={camId} drawing={drawing} onSaved={setSaved} onCancel={() => setDrawing(false)} />
         )}
       </div>
       <div className="row step-nav">
-        {saved ? <button className="btn primary" onClick={onDone}>Next: a quick tour</button>
-          : <button className="btn quiet" onClick={onDone}>Skip this step</button>}
+        {saved ? <button className="btn primary" onClick={onDone}>Next: a quick tour</button> : (
+          <>
+            <button className="btn primary" onClick={onDone}>Skip, watch the whole picture</button>
+            {!drawing ? <button className="btn quiet" onClick={() => setDrawing(true)}>Draw a zone</button> : null}
+          </>
+        )}
       </div>
     </>
   );

@@ -75,12 +75,16 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const TOKEN = params.get("token");
 
-const MAX_WIDTH = 640;     // frames are scaled down to this width before sending
-const JPEG_QUALITY = 0.7;
-const MAX_FPS = 12;
+// Frame sizes: full size on a fast link, smaller when the upload can't keep up
+// (mobile data, Tailscale). Frames are scaled down to `width` before sending.
+const LEVELS = [{ width: 960, quality: 0.7 }, { width: 640, quality: 0.7 }, { width: 512, quality: 0.6 }, { width: 416, quality: 0.55 }];
+const START_LEVEL = 1;   // 640 px; it moves up to 960 (far-away dogs) once the link proves fast
+const MAX_FPS = 20;        // running dogs need a steady picture; the laptop detects ~40 frames/s
+const MAX_IN_FLIGHT = 6;   // frames on their way at once on a slow link; the laptop keeps only the newest
 
 let stream = null, ws = null, facing = "environment", running = false;
-let waitingAck = false, lastSend = 0, sentTimes = [], wakeLock = null, retry = 0;
+let inFlight = [], encoding = false, lastSend = 0, sentTimes = [], wakeLock = null, retry = 0;
+let srtt = 0, level = START_LEVEL, stalls = 0, goodRounds = 0, lastAdapt = 0;   // link speed tracking
 let audioCtx = null, audioNode = null, audioTimer = null, pendingWindows = [], soundNote = "";
 
 function setStatus(state, text, isError = false) {
@@ -183,11 +187,16 @@ function connect() {
     if (data.type === "ready") {
       retry = 0;
       setStatus("live", `Connected as "${data.name}". The laptop is analysing this camera${audioCtx ? " and its sound" : ""}.${soundNote}`);
-      waitingAck = false;
+      inFlight = []; srtt = 0;
       scheduleSend();
     } else if (data.type === "ack") {
-      waitingAck = false;
+      const sentAt = inFlight.shift();          // replies come back in the order frames were sent
+      if (sentAt) {
+        const rtt = performance.now() - sentAt;
+        srtt = srtt ? 0.8 * srtt + 0.2 * rtt : rtt;
+      }
       showDetections(data);
+      adapt();
       scheduleSend();
     } else if (data.type === "error") {
       setStatus("err", data.message, true);
@@ -212,34 +221,59 @@ function showDetections(d) {
   b.innerHTML = `<b>${d.dogs.length} dog${d.dogs.length > 1 ? "s" : ""}</b> · ${acts}${sound}`;
 }
 
-// Send one frame, then wait for the laptop's reply (ack) before the next one.
-// Driven by the replies rather than by animation frames, so no backlog builds
-// up on slow Wi-Fi and the rate never exceeds MAX_FPS.
+// The laptop answers every frame (ack). On the same Wi-Fi that takes a few ms, so one
+// frame at a time is enough. Over mobile data a round trip can take 100-400 ms, and
+// waiting for each answer would give a slideshow, so several frames travel at once:
+// as many as fit in one round trip at MAX_FPS. No backlog builds up because the laptop
+// only keeps the newest frame, and the rate never exceeds MAX_FPS.
 let sendTimer = null;
+
+function window_() {
+  return Math.max(1, Math.min(MAX_IN_FLIGHT, Math.ceil(srtt / (1000 / MAX_FPS))));
+}
+
 function scheduleSend() {
   clearTimeout(sendTimer);
+  if (inFlight.length >= window_()) return;           // wait for an answer
   const wait = Math.max(0, 1000 / MAX_FPS - (performance.now() - lastSend));
   sendTimer = setTimeout(sendFrame, wait);
 }
 
+// Every 2 s: smaller frames when the upload is the bottleneck, back up when it's fast again.
+function adapt() {
+  const now = performance.now();
+  if (now - lastAdapt < 2000) return;
+  lastAdapt = now;
+  if ((stalls >= 3 || srtt > 600) && level < LEVELS.length - 1) { level++; goodRounds = 0; }
+  else if (stalls === 0 && srtt < 200 && level > 0) { if (++goodRounds >= 2) { level--; goodRounds = 0; } }
+  else goodRounds = 0;
+  stalls = 0;
+}
+
 function sendFrame() {
-  if (!running || !ws || ws.readyState !== WebSocket.OPEN || waitingAck) return;
+  if (!running || !ws || ws.readyState !== WebSocket.OPEN || encoding || inFlight.length >= window_()) return;
   const video = $("video");
   if (!video.videoWidth) { sendTimer = setTimeout(sendFrame, 100); return; }   // camera warming up
-  const scale = Math.min(1, MAX_WIDTH / video.videoWidth);
+  // The previous frame is still uploading: the link is full. Wait a moment and count it.
+  if (ws.bufferedAmount > 0) { stalls++; sendTimer = setTimeout(sendFrame, 40); return; }
+  const { width, quality } = LEVELS[level];
+  const scale = Math.min(1, width / video.videoWidth);
   const c = $("canvas");
   c.width = Math.round(video.videoWidth * scale);
   c.height = Math.round(video.videoHeight * scale);
   c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
-  waitingAck = true;
+  encoding = true;
   lastSend = performance.now();
   c.toBlob(async (blob) => {
-    if (!blob || !ws || ws.readyState !== WebSocket.OPEN) { waitingAck = false; scheduleSend(); return; }
+    encoding = false;
+    if (!blob || !ws || ws.readyState !== WebSocket.OPEN) { scheduleSend(); return; }
     ws.send(await blob.arrayBuffer());
+    inFlight.push(performance.now());
     sentTimes.push(performance.now());
     sentTimes = sentTimes.filter(t => performance.now() - t < 2000);
-    $("fps").textContent = `${(sentTimes.length / 2).toFixed(0)} fps`;
-  }, "image/jpeg", JPEG_QUALITY);
+    $("fps").textContent = `${(sentTimes.length / 2).toFixed(0)} fps · ${LEVELS[level].width}px`;
+    scheduleSend();                                   // the next one, if the window allows
+  }, "image/jpeg", quality);
 }
 
 async function keepScreenOn() {
@@ -275,7 +309,7 @@ async function start() {
 function stop(resetMsg = true) {
   running = false;
   clearTimeout(sendTimer);
-  waitingAck = false;
+  inFlight = []; encoding = false;
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   stopAudio();
   if (stream) stream.getTracks().forEach(t => t.stop());

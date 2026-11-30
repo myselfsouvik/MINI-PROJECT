@@ -7,6 +7,8 @@ Storage housekeeping, so a long demo or a week of recording can't fill the disk.
              their photos), per-second positions, events and their photos and
              clips, plus photo/clip files nothing points to any more. Zones
              and videos in recordings/ (uploads, captures) are never deleted.
+- trim_alerts(): keeps alerts/ under a size cap (oldest photos/clips first).
+             On by default (5 GB): a busy camera saves several GB of alerts a day.
 
 Files are only ever deleted inside the storage folder (dogs/ and alerts/).
 """
@@ -25,8 +27,15 @@ MANAGED = ("dogs", "alerts")
 
 
 def _folder_size(folder: Path) -> dict:
-    files = [f for f in folder.rglob("*") if f.is_file()] if folder.is_dir() else []
-    return {"files": len(files), "mb": round(sum(f.stat().st_size for f in files) / 1e6, 1)}
+    count = total = 0
+    for f in folder.rglob("*") if folder.is_dir() else []:
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+                count += 1
+        except OSError:
+            pass                                  # deleted meanwhile (e.g. by the auto-cleaner)
+    return {"files": count, "mb": round(total / 1e6, 1)}
 
 
 def usage(db: Database, storage_dir: Path, media_dir: Path) -> dict:
@@ -89,14 +98,65 @@ def cleanup(db: Database, storage_dir: Path, days: float, dry_run: bool = False,
             "dry_run": dry_run, "cutoff": cutoff}
 
 
-class AutoCleaner:
-    """Runs cleanup(keep_days) at start and then every `every` seconds in the background."""
+TRIM_TO = 0.9          # when over the cap, delete down to 90% of it so it isn't trimmed every run
+TRIM_MIN_AGE = 120     # seconds: never touch a file this new (a clip may still be being written)
 
-    def __init__(self, db: Database, storage_dir: Path, keep_days: float, every: float = 3600):
-        if keep_days < MIN_DAYS:
+
+def trim_alerts(db: Database, storage_dir: Path, max_bytes: int, dry_run: bool = False) -> dict:
+    """
+    Keep the alerts/ folder under `max_bytes` by deleting its oldest photos and
+    clips first. The alert rows stay in the history; only their file paths are
+    cleared, so the dashboard doesn't show broken images.
+    """
+    folder = Path(storage_dir) / "alerts"
+    files = []
+    for f in folder.glob("*") if folder.is_dir() else []:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if f.is_file():
+            files.append((st.st_mtime, st.st_size, f))
+    total = sum(size for _, size, _ in files)
+    result = {"max_mb": round(max_bytes / 1e6, 1), "before_mb": round(total / 1e6, 1),
+              "files": 0, "freed_mb": 0.0, "freed_bytes": 0, "dry_run": dry_run}
+    if total <= max_bytes:
+        return result
+
+    target, newest_allowed = max_bytes * TRIM_TO, time.time() - TRIM_MIN_AGE
+    freed, gone = 0, []
+    for mtime, size, f in sorted(files):                  # oldest first
+        if total - freed <= target or mtime > newest_allowed:
+            break
+        if not dry_run:
+            try:
+                f.unlink()
+            except OSError:
+                continue                                  # in use (Windows): try again next time
+        freed += size
+        gone.append(f"alerts/{f.name}")
+    if gone and not dry_run:
+        db.forget_files(gone)
+    return {**result, "files": len(gone), "freed_mb": round(freed / 1e6, 1), "freed_bytes": freed}
+
+
+class AutoCleaner:
+    """
+    Runs in the background at start and then every `every` seconds:
+    cleanup(keep_days) when keep_days is set, and trim_alerts(max_alert_bytes)
+    when a size cap is set.
+    """
+
+    def __init__(self, db: Database, storage_dir: Path, keep_days: float | None = None,
+                 max_alert_bytes: int | None = None, every: float = 600):
+        if keep_days is not None and keep_days < MIN_DAYS:
             raise ValueError(f"keep_days must be at least {MIN_DAYS:.3f}")
+        if max_alert_bytes is not None and max_alert_bytes <= 0:
+            raise ValueError("max_alert_bytes must be positive")
         self.db, self.storage_dir, self.keep_days, self.every = db, Path(storage_dir), keep_days, every
+        self.max_alert_bytes = max_alert_bytes
         self.last: dict | None = None
+        self.last_trim: dict | None = None
         self.last_error: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="auto-cleanup", daemon=True)
@@ -112,7 +172,10 @@ class AutoCleaner:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                self.last = cleanup(self.db, self.storage_dir, self.keep_days)
+                if self.keep_days is not None:
+                    self.last = cleanup(self.db, self.storage_dir, self.keep_days)
+                if self.max_alert_bytes is not None:
+                    self.last_trim = trim_alerts(self.db, self.storage_dir, self.max_alert_bytes)
                 self.last_error = None
             except Exception as e:                # keep the server running whatever happens
                 self.last_error = str(e)

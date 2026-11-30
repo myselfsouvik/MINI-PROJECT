@@ -408,7 +408,8 @@
           <h3>Detector image size</h3>
           <select id="imgsz" style="width:100%;margin-top:8px" aria-label="Detector image size">
             <option value="320">320, fastest, misses far-away dogs</option><option value="416">416, faster</option>
-            <option value="512">512</option><option value="640">640, most accurate (default)</option>
+            <option value="512">512</option><option value="640">640</option>
+            <option value="960">960, finds far-away dogs (default)</option><option value="1280">1280, farthest, slowest</option>
           </select>
           <p class="muted" style="margin-top:6px;font-size:14px">Laptop too slow? Pick a smaller size, or run <code>python -m backend.benchmark</code> to find the best one.</p>
         </div>

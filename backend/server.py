@@ -66,8 +66,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="trained behaviour classifier (.joblib); used only if the file exists")
     p.add_argument("--conf", type=float, default=0.5, help="detection confidence (default 0.5)")
     p.add_argument("--max-fps", type=float, default=0.0, help="limit detector FPS to save CPU (0 = no limit)")
-    p.add_argument("--imgsz", type=int, default=640,
-                   help="detector image size, a multiple of 32 (default 640; 416 or 320 on slow laptops, "
+    p.add_argument("--imgsz", type=int, default=AppSettings.imgsz,
+                   help="detector image size, a multiple of 32 (default 960, which finds far-away dogs; 640 or 416 on slow laptops, "
                         "see python -m backend.benchmark)")
     p.add_argument("--media-dir", default=AppSettings.media_dir,
                    help="folder video files must be in when added from the page (default: recordings/)")
@@ -77,6 +77,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--open", action="store_true", help="open the dashboard in the browser")
     p.add_argument("--keep-days", type=float, default=None,
                    help="auto-delete dogs, events, photos and clips older than this many days (default: keep all)")
+    p.add_argument("--max-alerts-gb", type=float, default=AppSettings.max_alerts_gb,
+                   help="keep alert photos/clips under this many GB, deleting the oldest first "
+                        f"(default {AppSettings.max_alerts_gb:g}; 0 = no limit)")
     args = p.parse_args(argv)
 
     if args.demo:
@@ -94,7 +97,8 @@ def main(argv: list[str] | None = None) -> None:
     token = args.token or (new_token() if reachable_from_network else None)
     settings = AppSettings(model_path=args.model, behaviour_model_path=args.behaviour_model, confidence=args.conf, max_fps=args.max_fps, imgsz=args.imgsz,
                            media_dir=args.media_dir, access_token=token,
-                           phone_port=args.phone_port if args.phone else None, keep_days=args.keep_days)
+                           phone_port=args.phone_port if args.phone else None, keep_days=args.keep_days,
+                           max_alerts_gb=args.max_alerts_gb or None)
     Path(args.media_dir).mkdir(parents=True, exist_ok=True)
     app = create_app(settings, initial_sources=args.source)
     if args.demo:
