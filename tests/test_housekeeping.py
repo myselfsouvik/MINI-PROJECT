@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import AppSettings, create_app
 from backend.db import Database
-from backend.housekeeping import AutoCleaner, cleanup, usage
+from backend.housekeeping import AutoCleaner, cleanup, trim_alerts, usage
 from tests.test_api import LOCAL, wait_for
 
 DAY = 86400
@@ -104,6 +104,43 @@ def test_minimum_age(setup):
         cleanup(db, storage, days=0.01)
     with pytest.raises(ValueError):
         AutoCleaner(db, storage, keep_days=0)
+
+
+def test_trim_alerts_deletes_oldest_until_under_cap(tmp_path):
+    storage = tmp_path / "storage"
+    db = Database(storage / "dogwatch.db")
+    for i in range(10):                                               # 10 x 1000 bytes, alert_0 is oldest
+        touch(storage / "alerts" / f"alert_{i}.jpg", age_days=1 - i * 0.05)
+        db.add_event("cam1", "zone_entered", f"a{i}", snapshot=f"alerts/alert_{i}.jpg", ts=NOW - DAY + i)
+    touch(storage / "alerts" / "writing.webm", age_days=0, size=5000)  # brand new: never touched
+    touch(storage / "dogs" / "dog.jpg", 30, size=50_000)               # dog photos are not alerts
+
+    assert trim_alerts(db, storage, max_bytes=20_000)["files"] == 0     # under the cap: nothing
+    plan = trim_alerts(db, storage, max_bytes=10_000, dry_run=True)
+    assert plan["files"] == 6 and (storage / "alerts" / "alert_0.jpg").exists()
+
+    r = trim_alerts(db, storage, max_bytes=10_000)                     # 15 000 -> at most 9 000
+    assert r["files"] == 6 and r["freed_bytes"] == 6000
+    left = sorted(p.name for p in (storage / "alerts").iterdir())
+    assert left == ["alert_6.jpg", "alert_7.jpg", "alert_8.jpg", "alert_9.jpg", "writing.webm"]
+    assert (storage / "dogs" / "dog.jpg").exists()
+    events = {e["message"]: e["snapshot"] for e in db.list_events()}
+    assert len(events) == 10                                          # history kept ...
+    assert events["a0"] is None and events["a9"] == "alerts/alert_9.jpg"  # ... without deleted photos
+    db.close()
+
+
+def test_alert_cap_on_by_default(tmp_path):
+    storage = tmp_path / "st"
+    app = create_app(AppSettings(storage_dir=str(storage), media_dir=str(tmp_path / "m"), max_alerts_gb=0.00001))
+    for i in range(20):
+        touch(storage / "alerts" / f"a{i}.jpg", age_days=1, size=1000)  # 20 kB over a 10 kB cap
+    with TestClient(app, client=LOCAL) as c:
+        # wait for the trim to finish (a request during it can count files about to go)
+        s = wait_for(lambda: (x := c.get("/api/storage").json())["last_alert_trim"]
+                     and x["alert_files"]["files"] == 9 and x, timeout=10)
+        assert s["last_alert_trim"]["files"] == 11
+    assert AppSettings().max_alerts_gb == 5.0
 
 
 def test_usage(setup, tmp_path):
