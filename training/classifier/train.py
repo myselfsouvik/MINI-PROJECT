@@ -22,7 +22,8 @@ How it works
     3. Cross-validation: the photos are split into K folds; each fold is predicted
        by a model that never saw it. That gives honest accuracy, F1 and a confusion
        matrix even with a small dataset (a single 80/20 split of 34 photos would
-       test on 7 photos).
+       test on 7 photos). Photos that look almost the same (the same dog, or
+       another crop of the same picture) always go in the same fold.
     4. The final model is trained on all photos and saved as
            models/dog_classifier.pt     weights (the server loads them at start)
            models/dog_classifier.json   class names + the cross-validation results
@@ -105,21 +106,31 @@ def embed(images: list[np.ndarray], net, batch: int = 16):
 # -- training the last layer -----------------------------------------------------
 
 def train_head(x, y, num_classes: int, epochs: int = 300, seed: int = 0):
-    """Logistic-regression-style last layer, with classes weighted by how rare they are."""
+    """
+    Logistic-regression-style last layer. Rare classes get no extra weight: with few not_dog
+    photos that made the model call real dogs "not a dog", and the app hides those.
+    """
     import torch
     import torch.nn as nn
 
     torch.manual_seed(seed)
     head = nn.Linear(x.shape[1], num_classes)
-    counts = torch.bincount(y, minlength=num_classes).float().clamp(min=1)
-    loss_fn = nn.CrossEntropyLoss(weight=counts.sum() / (num_classes * counts))
-    opt = torch.optim.Adam(head.parameters(), lr=0.01, weight_decay=1e-3)
+    loss_fn = nn.CrossEntropyLoss()
+    opt = torch.optim.Adam(head.parameters(), lr=0.01, weight_decay=1e-2)
     for _ in range(epochs):
         opt.zero_grad()
         loss = loss_fn(head(x), y)
         loss.backward()
         opt.step()
     return head
+
+
+def look_alike_groups(x, threshold: float = 0.85) -> np.ndarray:
+    """Group number per photo; photos linked by very similar embeddings share one."""
+    from scipy.sparse.csgraph import connected_components
+
+    e = x.numpy() / np.linalg.norm(x.numpy(), axis=1, keepdims=True)
+    return connected_components(e @ e.T >= threshold, directed=False)[1]
 
 
 def views(idx, center, augmented):
@@ -135,7 +146,8 @@ def metrics(y_true: list[str], y_pred: list[str], classes: list[str], folds: int
 
     p, r, f, s = precision_recall_fscore_support(y_true, y_pred, labels=classes, zero_division=0)
     return {
-        "method": f"{folds}-fold stratified cross-validation (each photo predicted by a model that never saw it)",
+        "method": f"{folds}-fold stratified cross-validation (each photo predicted by a model that never saw it "
+                  "or a look-alike)",
         "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
         "macro_f1": round(float(f1_score(y_true, y_pred, labels=classes, average="macro", zero_division=0)), 4),
         "per_class": {c: {"precision": round(float(p[i]), 4), "recall": round(float(r[i]), 4),
@@ -165,7 +177,7 @@ def print_report(m: dict) -> None:
 
 def run(data_dir: Path, out: Path, folds: int = 5, aug_views: int = 6, seed: int = 0) -> dict:
     import torch
-    from sklearn.model_selection import StratifiedKFold
+    from sklearn.model_selection import StratifiedGroupKFold
 
     images, labels, names = load_images(data_dir)
     classes = [c for c in CLASS_ORDER if c in set(labels)]
@@ -193,8 +205,9 @@ def run(data_dir: Path, out: Path, folds: int = 5, aug_views: int = 6, seed: int
 
     # 1. Honest results: every photo predicted by a model trained without it.
     predicted = [None] * len(images)
-    skf = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
-    for train_idx, test_idx in skf.split(np.zeros(len(labels)), labels):
+    groups = look_alike_groups(center)
+    skf = StratifiedGroupKFold(n_splits=folds, shuffle=True, random_state=seed)
+    for train_idx, test_idx in skf.split(np.zeros(len(labels)), labels, groups):
         head = train_head(views(train_idx, center, augmented), y_all[train_idx].repeat(reps), len(classes), seed=seed)
         with torch.inference_mode():
             pred = head(center[test_idx]).argmax(dim=1)
