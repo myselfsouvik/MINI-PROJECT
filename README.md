@@ -160,7 +160,7 @@ The original prototype scripts in `legacy/` work the old way (pixels per second,
 
 - The detector is the stock pre-trained model; it has not been fine-tuned on our own street footage yet.
 - The behaviour classifier is built but not trained yet, so activity comes from speed.
-- The image classifier is trained on only 34 photos (10 healthy, 12 sick, 12 not a dog; cross-validated accuracy 82%). Its "looks sick" score is a demo until we collect 50+ photos per class, so the illness alert is off by default.
+- The image classifier is trained on 545 web photos (352 healthy, 123 sick, 70 not a dog; cross-validated accuracy 88%). It misses about 30% of the sick photos, and most of those show snarling or drooling dogs with no confirmed diagnosis, so "looks sick" is not a rabies test and the illness alert is off by default.
 - Barking is a loudness rule: shouts, horns and claps near a dog can count as barks.
 - A dog that leaves the picture and comes back gets a new number.
 - The rabies data has 1 positive case out of 59, so it can't train a classifier; the Insights charts use all 7,029 dog-bite records instead.

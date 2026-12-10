@@ -4,35 +4,35 @@
     "sick",
     "not_dog"
   ],
-  "trained": "2026-11-28 23:25",
+  "trained": "2026-12-10 03:30",
   "photos": {
-    "healthy": 10,
-    "sick": 12,
-    "not_dog": 12
+    "healthy": 352,
+    "sick": 123,
+    "not_dog": 70
   },
   "model": "MobileNetV2 (ImageNet) + our trained last layer",
   "metrics": {
-    "method": "5-fold stratified cross-validation (each photo predicted by a model that never saw it)",
-    "accuracy": 0.8235,
-    "macro_f1": 0.8237,
+    "method": "5-fold stratified cross-validation (each photo predicted by a model that never saw it or a look-alike)",
+    "accuracy": 0.8789,
+    "macro_f1": 0.8649,
     "per_class": {
       "healthy": {
-        "precision": 0.7273,
-        "recall": 0.8,
-        "f1": 0.7619,
-        "support": 10
+        "precision": 0.8827,
+        "recall": 0.9403,
+        "f1": 0.9106,
+        "support": 352
       },
       "sick": {
-        "precision": 0.7692,
-        "recall": 0.8333,
-        "f1": 0.8,
-        "support": 12
+        "precision": 0.7963,
+        "recall": 0.6992,
+        "f1": 0.7446,
+        "support": 123
       },
       "not_dog": {
         "precision": 1.0,
-        "recall": 0.8333,
-        "f1": 0.9091,
-        "support": 12
+        "recall": 0.8857,
+        "f1": 0.9394,
+        "support": 70
       }
     },
     "labels": [
@@ -42,19 +42,19 @@
     ],
     "confusion_matrix": [
       [
-        8,
-        2,
+        331,
+        21,
         0
       ],
       [
-        2,
-        10,
+        37,
+        86,
         0
       ],
       [
+        7,
         1,
-        1,
-        10
+        62
       ]
     ],
     "folds": 5
