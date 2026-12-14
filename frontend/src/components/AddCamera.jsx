@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, withToken } from "../lib/api.js";
 import { useLive } from "../hooks/live.jsx";
 
-const NET_NAME = { wifi: "Same Wi-Fi", tailscale: "Any network (Tailscale)" };
+const NET_NAME = { internet: "Any network (internet)", wifi: "Same Wi-Fi", tailscale: "Tailscale" };
 
 const CHOICES = [
   { key: "webcam", title: "Laptop webcam", text: "The camera built into this laptop, or one plugged in by USB." },
@@ -130,19 +130,28 @@ function Phone({ onAdded }) {
             <img src={withToken(link.qr_url)} alt="QR code that opens the phone camera page" width="168" height="168" />
             <div>
               <ol>
-                {kind === "tailscale"
+                {kind === "internet"
+                  ? <li>The phone can be on any network: mobile data or any Wi-Fi.</li>
+                  : kind === "tailscale"
                   ? <li>Turn on <b>Tailscale</b> on the phone, same account as this laptop.</li>
                   : <li>Join the phone to the same Wi-Fi as this laptop.</li>}
                 <li>Scan the code with the phone camera.</li>
-                <li>Accept the security warning. The laptop uses its own certificate.</li>
+                {kind === "internet"
+                  ? null
+                  : <li>Accept the security warning. The laptop uses its own certificate.</li>}
                 <li>Tap <b>Start camera</b>. It shows up here by itself.</li>
               </ol>
               <p className="muted small">Or type <code>{link.url}</code> in the phone browser.</p>
               {link.needs_restart
                 ? <p className="warn small">New address since DogWatch started. Restart DogWatch so the phone accepts it.</p>
                 : null}
-              {!kinds.includes("tailscale")
-                ? <p className="muted small">Phone on another network? Install Tailscale on both, then reload.</p>
+              {kind === "internet"
+                ? <p className="muted small">Anyone with this link can send video here. Show the code only to people you trust.</p>
+                : null}
+              {info.public_error
+                ? <p className="warn small">Public link: {info.public_error}</p>
+                : !kinds.includes("internet")
+                ? <p className="muted small">Phone on another network? Start DogWatch with <code>--public</code>, then reload.</p>
                 : null}
             </div>
           </div>

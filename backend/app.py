@@ -179,6 +179,7 @@ class SettingsPatch(BaseModel):
     alert_clips: bool | None = None
     use_classifier: bool | None = None
     filter_not_dogs: bool | None = None
+    fix_lighting: bool | None = None
     alert_illness: bool | None = None
     use_sound: bool | None = None
     use_microphone: bool | None = None
@@ -432,13 +433,20 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
         if not settings.phone_port:
             return []
         token = f"?token={settings.access_token}" if settings.access_token else ""
+        nets = []
+        tunnel = getattr(app.state, "tunnel", None)
+        if tunnel is not None and tunnel.url:
+            # Public link (server started with --public): works from any network, real certificate.
+            nets.append({"kind": "internet", "ip": None, "url": f"{tunnel.url}/phone{token}", "needs_restart": False})
         addrs = [("wifi", ip) for ip in lan_ips()] + [("tailscale", ip) for ip in tailscale_ips()]
         covered = certificate_ips(Path(settings.storage_dir) / "certs")
-        return [{"kind": kind, "ip": ip, "url": f"https://{ip}:{settings.phone_port}/phone{token}",
-                 "qr_url": f"/api/phone-link/qr.svg?index={i}",
-                 # New address since the server started: the phone gets an extra certificate warning.
-                 "needs_restart": covered is not None and ip not in covered}
-                for i, (kind, ip) in enumerate(addrs)]
+        nets += [{"kind": kind, "ip": ip, "url": f"https://{ip}:{settings.phone_port}/phone{token}",
+                  # New address since the server started: the phone gets an extra certificate warning.
+                  "needs_restart": covered is not None and ip not in covered}
+                 for kind, ip in addrs]
+        for i, n in enumerate(nets):
+            n["qr_url"] = f"/api/phone-link/qr.svg?index={i}"
+        return nets
 
     def phone_links() -> list[str]:
         return [n["url"] for n in phone_networks()]
@@ -453,6 +461,8 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
             "networks": networks,
             "qr_url": "/api/phone-link/qr.svg" if links else None,
             "phones_connected": sum(1 for p in manager.pipelines.values() if p.camera.kind == "phone"),
+            # Server started with --public: None until Cloudflare answers, or why it failed.
+            "public_error": getattr(getattr(app.state, "tunnel", None), "error", None),
             "hint": None if settings.phone_port else
                     "Start the server with --phone to connect phones from their browser.",
         }
@@ -594,6 +604,7 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
                 "alert_clips": ps.alert_clips,
                 "behaviour_model_loaded": ps.behaviour_model is not None,
                 "use_classifier": ps.use_classifier, "filter_not_dogs": ps.filter_not_dogs,
+                "fix_lighting": ps.fix_lighting,
                 "alert_illness": ps.alerts.illness,
                 "classifier_loaded": ps.classifier is not None,
                 "use_sound": ps.use_sound, "use_microphone": manager.use_microphone,

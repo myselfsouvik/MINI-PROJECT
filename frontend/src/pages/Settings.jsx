@@ -89,6 +89,8 @@ function Detection({ s, save }) {
           {sizes.map((n) => <option key={n} value={n}>{n} px</option>)}
         </select>
       </div>
+      <Toggle label="Fix glare and dark scenes" hint="Boosts contrast for the detector only. Finds dogs in bright light, reflections and dusk"
+              checked={s.fix_lighting} disabled={s.fix_lighting === undefined} onChange={(v) => save({ fix_lighting: v })} />
       <div className="setting">
         <label htmlFor="model"><b>Detector model</b>
           <span className="small muted">{met

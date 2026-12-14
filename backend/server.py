@@ -6,6 +6,7 @@ Start the backend server.
     python -m backend.server --source 1 --source 0    # USB phone + laptop webcam
     python -m backend.server --source clip.mp4        # recorded video
     python -m backend.server --phone                  # also let phones connect from their browser (QR code)
+    python -m backend.server --public                 # ...and from any network, through a public https link
     python -m backend.server --host 0.0.0.0           # whole dashboard reachable from the Wi-Fi
                                                       # (prints an access token other devices must use)
     python -m backend.server --demo --open            # backup demo video + demo zone, opens the browser
@@ -61,6 +62,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--phone-port", type=int, default=8443, help="HTTPS port for phones (default 8443)")
     p.add_argument("--phone-host", default="0.0.0.0",
                    help="address the phone server listens on (default 0.0.0.0 = the Wi-Fi network)")
+    p.add_argument("--public", action="store_true",
+                   help="also give phones a public https link (Cloudflare quick tunnel) that works from any "
+                        "network; needs cloudflared. Only the phone camera page is reachable through it")
+    p.add_argument("--public-port", type=int, default=8001,
+                   help="local port the public link is forwarded to (default 8001, only this laptop listens)")
     p.add_argument("--model", default=AppSettings.model_path, help="YOLO weights file")
     p.add_argument("--behaviour-model", default=AppSettings.behaviour_model_path,
                    help="trained behaviour classifier (.joblib); used only if the file exists")
@@ -93,6 +99,8 @@ def main(argv: list[str] | None = None) -> None:
         p.error("--imgsz must be a multiple of 32 between 160 and 1280")
     if args.keep_days is not None and args.keep_days < 1 / 24:
         p.error("--keep-days must be at least 0.042 (one hour)")
+    if args.public:
+        args.phone = True
     reachable_from_network = args.phone or not is_local_client(args.host)
     token = args.token or (new_token() if reachable_from_network else None)
     settings = AppSettings(model_path=args.model, behaviour_model_path=args.behaviour_model, confidence=args.conf, max_fps=args.max_fps, imgsz=args.imgsz,
@@ -139,6 +147,20 @@ def main(argv: list[str] | None = None) -> None:
             print(f"       {firewall_fix_command(args.phone_port)}\n")
         elif allowed is None:
             print("  (Windows may ask to allow Python through the firewall: allow it on Private networks.)")
+        if args.public:
+            from backend.tunnel import PhoneOnlyGateway, PublicTunnel
+
+            # Plain HTTP on this laptop only; cloudflared carries it to the internet over HTTPS.
+            configs.append(uvicorn.Config(PhoneOnlyGateway(app), host="127.0.0.1", port=args.public_port,
+                                          log_level="warning", lifespan="off"))
+            tunnel = PublicTunnel(args.public_port).start()
+            app.state.tunnel = tunnel
+            print("  Public link: asking Cloudflare for an address...", end="", flush=True)
+            if tunnel.wait():
+                print(f"\r  Public link (phones on ANY network, no warning): {tunnel.url}/phone?token={token}")
+                print("          On the Cameras page pick 'Any network (internet)' for its QR code.")
+            else:
+                print(f"\r  !! Public link not available: {tunnel.error}")
     elif token:
         print(f"  Other devices need the access token:  ?token={token}")
         print(f"  e.g. http://<this-laptop's-IP>:{args.port}/?token={token}")
@@ -162,6 +184,10 @@ def main(argv: list[str] | None = None) -> None:
         asyncio.run(serve_all())
     except KeyboardInterrupt:
         pass
+    finally:
+        tunnel = getattr(app.state, "tunnel", None)
+        if tunnel is not None:
+            tunnel.stop()
 
 
 if __name__ == "__main__":

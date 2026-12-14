@@ -2,6 +2,7 @@
 rem Start the Street Dog Monitoring dashboard (Windows). Double-click, or run:
 rem     start.bat            dashboard + phone QR connection
 rem     start.bat --demo     also play the backup demo video
+rem     start.bat --public   also give phones on any network a public link (needs cloudflared)
 rem     start.bat --source 1 also watch webcam / USB phone number 1
 rem The first run sets everything up by itself (needs internet once). Only Python is needed.
 setlocal

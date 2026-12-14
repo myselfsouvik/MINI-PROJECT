@@ -35,6 +35,7 @@ from backend.behaviour import RESTING, RUNNING, WALKING, BehaviourTracker, Track
 from backend.cameras import CameraSource
 from backend.db import Database
 from backend.health import OTHER_ANIMALS, DogHealth, HealthTracker, overlapping_animal
+from backend.lighting import even_out_light
 from backend.recording import VideoRecorder, write_clip
 
 CLIP_BEFORE = 4.0    # seconds of video kept from before an alert
@@ -100,6 +101,7 @@ class PipelineSettings:
     classifier: object | None = None         # backend.classifier.DogClassifier, if trained
     use_classifier: bool = True              # healthy / sick scores (and not_dog votes)
     filter_not_dogs: bool = True             # hide tracks that turn out not to be dogs
+    fix_lighting: bool = True                # stretch contrast for the detector (glare, haze, dark)
     use_sound: bool = True                   # listen to video files' sound tracks
     bark_count: int = BARK_COUNT             # barks within 10 s that raise a barking alert
 
@@ -319,8 +321,11 @@ class Pipeline:
                 # The tracker gets weak detections too: a blurry running dog often drops below the
                 # confidence setting for a few frames, and without them its track breaks and it
                 # restarts as a new dog. What counts as a dog still follows the setting (_process).
+                # Glare, haze and dark scenes: the detector sees a contrast-stretched copy;
+                # everything else (dashboard, photos, classifier) keeps the real frame.
+                seen = even_out_light(frame) if self.settings.fix_lighting else frame
                 result = self._model.track(
-                    frame, persist=True, classes=wanted,
+                    seen, persist=True, classes=wanted,
                     conf=min(self.settings.confidence, TRACK_CONF), tracker=self.settings.tracker,
                     imgsz=self.settings.imgsz, verbose=False,
                 )[0]
