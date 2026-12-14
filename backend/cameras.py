@@ -417,7 +417,7 @@ class PushCameraSource(CameraSource):
         return self._connected
 
     def push_jpeg(self, data: bytes) -> bool:
-        """Decode one JPEG frame from the phone. Returns False if it isn't a valid image."""
+        """Decode one frame from the phone (JPEG, or WebP from Chrome). Returns False if it isn't a valid image."""
         if not self._connected or not data or len(data) > self.MAX_JPEG_BYTES:
             return False
         frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)

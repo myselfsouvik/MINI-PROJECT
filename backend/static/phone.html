@@ -77,14 +77,23 @@ const TOKEN = params.get("token");
 
 // Frame sizes: full size on a fast link, smaller when the upload can't keep up
 // (mobile data, Tailscale). Frames are scaled down to `width` before sending.
-const LEVELS = [{ width: 960, quality: 0.7 }, { width: 640, quality: 0.7 }, { width: 512, quality: 0.6 }, { width: 416, quality: 0.55 }];
+// The smallest levels keep a slow link (2G/3G, crowded mobile data) near 10 frames/s.
+const LEVELS = [{ width: 960, quality: 0.65 }, { width: 640, quality: 0.62 }, { width: 512, quality: 0.55 },
+                { width: 416, quality: 0.5 }, { width: 320, quality: 0.5 }];
 const START_LEVEL = 1;   // 640 px; it moves up to 960 (far-away dogs) once the link proves fast
 const MAX_FPS = 20;        // running dogs need a steady picture; the laptop detects ~40 frames/s
 const MAX_IN_FLIGHT = 6;   // frames on their way at once on a slow link; the laptop keeps only the newest
+// WebP is about a third smaller than JPEG at the same quality, so more frames fit through a slow
+// upload. Chrome on Android can make it; Safari can't, and gets JPEG.
+const FORMAT = (() => {
+  try { return document.createElement("canvas").toDataURL("image/webp").startsWith("data:image/webp") ? "image/webp" : "image/jpeg"; }
+  catch { return "image/jpeg"; }
+})();
 
 let stream = null, ws = null, facing = "environment", running = false;
 let inFlight = [], encoding = false, lastSend = 0, sentTimes = [], wakeLock = null, retry = 0;
 let srtt = 0, level = START_LEVEL, stalls = 0, goodRounds = 0, lastAdapt = 0;   // link speed tracking
+let exposureTimer = null;   // bright-light check (see watchExposure)
 let audioCtx = null, audioNode = null, audioTimer = null, pendingWindows = [], soundNote = "";
 
 function setStatus(state, text, isError = false) {
@@ -121,6 +130,41 @@ async function openCamera() {
   $("video").srcObject = stream;
   await $("video").play().catch(() => {});
   if (stream.getAudioTracks().length) startAudio();
+  watchExposure();
+}
+
+// Bright light: when much of the picture is pure white (sun, reflections), the dog's detail
+// is gone before the laptop sees it. Where the phone allows it (Chrome on most Android
+// phones), turn the camera's exposure down a step at a time until the white areas shrink,
+// and back up when the scene gets darker again. Elsewhere this does nothing.
+function watchExposure() {
+  clearInterval(exposureTimer); exposureTimer = null;
+  const track = stream?.getVideoTracks()[0];
+  const cap = track?.getCapabilities?.().exposureCompensation;
+  if (!cap || !(cap.max > cap.min)) return;
+  const step = cap.step || 0.5, lowest = Math.max(cap.min, -2);
+  let comp = track.getSettings().exposureCompensation ?? 0;
+  const probe = document.createElement("canvas");
+  probe.width = 64; probe.height = 36;
+  const ctx = probe.getContext("2d", { willReadFrequently: true });
+  exposureTimer = setInterval(async () => {
+    const video = $("video");
+    if (!running || !video.videoWidth) return;
+    ctx.drawImage(video, 0, 0, 64, 36);
+    const px = ctx.getImageData(0, 0, 64, 36).data;
+    let white = 0, sum = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const y = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      sum += y; if (y > 250) white++;
+    }
+    const share = white / (px.length / 4), mean = sum / (px.length / 4);
+    let next = comp;
+    if (share > 0.08 && comp - step >= lowest) next = comp - step;              // burnt-out areas: darker
+    else if (share < 0.01 && mean < 100 && comp < 0) next = Math.min(0, comp + step);   // dim again: back up
+    if (next === comp) return;
+    try { await track.applyConstraints({ advanced: [{ exposureCompensation: next }] }); comp = next; }
+    catch { clearInterval(exposureTimer); exposureTimer = null; }                // not allowed after all
+  }, 1000);
 }
 
 // Sound: measure loudness (dBFS) and zero-crossing rate every 0.25 s on the phone,
@@ -239,13 +283,17 @@ function scheduleSend() {
   sendTimer = setTimeout(sendFrame, wait);
 }
 
-// Every 2 s: smaller frames when the upload is the bottleneck, back up when it's fast again.
+// Every 1.5 s: smaller frames when the upload is the bottleneck, back up when it's fast again.
+// "Fast" means no frame had to wait for the previous one to finish uploading and frames flow
+// at nearly the full rate: on mobile data the round trip alone is often 200-300 ms, which
+// says nothing about how much fits through.
 function adapt() {
   const now = performance.now();
-  if (now - lastAdapt < 2000) return;
+  if (now - lastAdapt < 1500) return;
   lastAdapt = now;
-  if ((stalls >= 3 || srtt > 600) && level < LEVELS.length - 1) { level++; goodRounds = 0; }
-  else if (stalls === 0 && srtt < 200 && level > 0) { if (++goodRounds >= 2) { level--; goodRounds = 0; } }
+  const fps = sentTimes.length / 2;
+  if ((stalls >= 3 || srtt > 700) && level < LEVELS.length - 1) { level++; goodRounds = 0; }
+  else if (stalls === 0 && srtt < 400 && fps >= MAX_FPS * 0.7 && level > 0) { if (++goodRounds >= 2) { level--; goodRounds = 0; } }
   else goodRounds = 0;
   stalls = 0;
 }
@@ -273,7 +321,7 @@ function sendFrame() {
     sentTimes = sentTimes.filter(t => performance.now() - t < 2000);
     $("fps").textContent = `${(sentTimes.length / 2).toFixed(0)} fps · ${LEVELS[level].width}px`;
     scheduleSend();                                   // the next one, if the window allows
-  }, "image/jpeg", quality);
+  }, FORMAT, quality);
 }
 
 async function keepScreenOn() {
@@ -323,6 +371,7 @@ function stop(resetMsg = true) {
   $("startBtn").textContent = "Start camera";
   $("startBtn").className = "";
   $("fps").textContent = "";
+  clearInterval(exposureTimer); exposureTimer = null;
   if (resetMsg) setStatus("", "Stopped. Tap Start camera to connect again.");
 }
 
