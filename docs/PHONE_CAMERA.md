@@ -100,7 +100,7 @@ Tailscale (option D) only works for phones that have Tailscale installed and are
 2. Start DogWatch with `--public` (it includes `--phone`):
    ```bash
    python -m backend.server --public
-   # or: start.bat --public
+   # or just double-click start.bat (it turns this on by itself)
    ```
    After a few seconds the server prints `Public link (phones on ANY network, no warning): https://<words>.trycloudflare.com/phone?token=…`.
 3. On the **Cameras** page pick **Phone**, choose **Any network (internet)** above the QR code, and let the other person scan it. They tap **Start camera**. There's no certificate warning, because the address has a real certificate.

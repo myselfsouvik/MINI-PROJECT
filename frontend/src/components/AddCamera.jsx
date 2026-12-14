@@ -151,7 +151,7 @@ function Phone({ onAdded }) {
               {info.public_error
                 ? <p className="warn small">Public link: {info.public_error}</p>
                 : !kinds.includes("internet")
-                ? <p className="muted small">Phone on another network? Start DogWatch with <code>--public</code>, then reload.</p>
+                ? <p className="muted small">Phone on another network? Start DogWatch with <code>start.bat</code> (or <code>--public</code>), then reload.</p>
                 : null}
             </div>
           </div>
