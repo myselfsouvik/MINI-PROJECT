@@ -1,8 +1,7 @@
 @echo off
 rem Start the Street Dog Monitoring dashboard (Windows). Double-click, or run:
-rem     start.bat            dashboard + phone QR connection
+rem     start.bat            dashboard + phone QR (same Wi-Fi, and any network if cloudflared is installed)
 rem     start.bat --demo     also play the backup demo video
-rem     start.bat --public   also give phones on any network a public link (needs cloudflared)
 rem     start.bat --source 1 also watch webcam / USB phone number 1
 rem The first run sets everything up by itself (needs internet once). Only Python is needed.
 setlocal
@@ -57,5 +56,5 @@ if errorlevel 1 (
 call .venv\Scripts\activate.bat
 rem The dashboard comes ready-built. This rebuilds it only if its code changed and Node.js is installed.
 python -m backend.build_frontend
-python -m backend.server --open --phone %*
+python -m backend.server --open --public %*
 pause
