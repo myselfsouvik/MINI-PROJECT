@@ -463,6 +463,9 @@ def create_app(settings: AppSettings | None = None, initial_sources: list[str] |
             "phones_connected": sum(1 for p in manager.pipelines.values() if p.camera.kind == "phone"),
             # Server started with --public: None until Cloudflare answers, or why it failed.
             "public_error": getattr(getattr(app.state, "tunnel", None), "error", None),
+            # True while the link isn't there yet but DogWatch is still asking for one.
+            "public_pending": bool(getattr(getattr(app.state, "tunnel", None), "retrying", False))
+                              and not any(n["kind"] == "internet" for n in networks),
             "hint": None if settings.phone_port else
                     "Start the server with --phone to connect phones from their browser.",
         }

@@ -161,6 +161,8 @@ def main(argv: list[str] | None = None) -> None:
                 print("          On the Cameras page pick 'Any network (internet)' for its QR code.")
             else:
                 print(f"\r  !! Public link not available: {tunnel.error}")
+            tunnel.on_late_url = lambda url: print(
+                f"  Public link (phones on ANY network, no warning): {url}/phone?token={token}", flush=True)
     elif token:
         print(f"  Other devices need the access token:  ?token={token}")
         print(f"  e.g. http://<this-laptop's-IP>:{args.port}/?token={token}")

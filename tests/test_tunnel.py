@@ -7,7 +7,8 @@ the tunnel talks to is tested directly with the test client.
 
 from __future__ import annotations
 
-import io
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,24 +25,74 @@ CF_OUTPUT = """2026-12-14T10:00:00Z INF Requesting new quick Tunnel on trycloudf
 """
 
 
+URL = "https://quiet-dogs-watch-street.trycloudflare.com"
+
+
 class FakeProc:
+    """Prints its output, then runs until terminate() (or, with no address in it, quits at once)."""
+
     def __init__(self, output: str):
-        self.stdout = io.StringIO(output)
+        self.lines, self.stopped = output.splitlines(True), threading.Event()
+        if "quick Tunnel has been created" not in output:
+            self.stopped.set()
+        self.stdout = self._read()
+
+    def _read(self):
+        yield from self.lines
+        self.stopped.wait(5)
 
     def poll(self):
+        return 0 if self.stopped.is_set() else None
+
+    def terminate(self):
+        self.stopped.set()
+
+    def wait(self, timeout=None):
         return 0
+
+
+@pytest.fixture(autouse=True)
+def dns(monkeypatch):
+    """No real DNS lookups: every address exists unless a test says otherwise."""
+    answers = {"found": True}
+    monkeypatch.setattr(tunnel_mod, "in_public_dns", lambda host: answers["found"])
+    monkeypatch.setattr(tunnel_mod, "DNS_POLL", 0.01)
+    return answers
+
+
+def read_in_background(t):
+    th = threading.Thread(target=t._read_output, daemon=True)
+    th.start()
+    return th
 
 
 def test_tunnel_reads_address_then_notices_exit():
     t = PublicTunnel(8001, exe="cloudflared")
     t.proc = FakeProc(CF_OUTPUT)
-    urls = []
-    real_set = t._ready.set
-    t._ready.set = lambda: (urls.append(t.url), real_set())
-    t._read_output()
-    assert urls[0] == "https://quiet-dogs-watch-street.trycloudflare.com"
-    # The fake output ends, as if cloudflared quit: the link is gone and the reason is kept.
+    th = read_in_background(t)
+    assert t.wait(3) == URL and t.error is None
+    t.proc.terminate()      # as if cloudflared quit: the link is gone and the reason is kept
+    th.join(3)
     assert t.url is None and "stopped" in t.error
+
+
+def test_tunnel_drops_a_link_that_never_gets_into_dns(dns, monkeypatch):
+    monkeypatch.setattr(tunnel_mod, "DNS_TIMEOUT", 0.05)
+    dns["found"] = False
+    t = PublicTunnel(8001, exe="cloudflared")
+    t.proc = FakeProc(CF_OUTPUT)
+    read_in_background(t).join(3)
+    assert t.proc.poll() == 0       # stopped, so another one can be requested
+    assert t.url is None and "doesn't work" in t.error
+
+
+def test_tunnel_trusts_cloudflared_when_dns_cannot_be_checked(dns):
+    dns["found"] = None
+    t = PublicTunnel(8001, exe="cloudflared")
+    t.proc = FakeProc(CF_OUTPUT)
+    read_in_background(t)
+    assert t.wait(3) == URL
+    t.proc.terminate()
 
 
 def test_tunnel_failure_before_address_explains():
@@ -56,6 +107,42 @@ def test_tunnel_without_cloudflared(monkeypatch):
     t = PublicTunnel(8001).start()
     assert t.wait(0.1) is None
     assert "winget install --id Cloudflare.cloudflared" in t.error
+
+
+def test_tunnel_retries_after_cloudflare_refuses(monkeypatch):
+    outputs = ["ERR quick tunnel provisioning failed with status 429: too many\n", CF_OUTPUT]
+    monkeypatch.setattr(tunnel_mod, "RETRY_WAITS", (0.01,))
+    t = PublicTunnel(8001, exe="cloudflared")
+    errors, late = [], []
+
+    def launch():
+        if not outputs:
+            return False
+        errors.append(t.error)
+        t.proc = FakeProc(outputs.pop(0))
+        return True
+
+    t._launch = launch
+    t.on_late_url = late.append
+    threading.Thread(target=t._run, daemon=True).start()
+    deadline = time.monotonic() + 3
+    while not late and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert "too many requests" in errors[1]
+    assert late == [URL] and t.url == URL
+    t.stop()
+
+
+def test_phone_link_says_when_link_is_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr("backend.app.lan_ips", lambda: ["192.168.1.20"])
+    monkeypatch.setattr("backend.app.tailscale_ips", lambda: [])
+    app = make_app(tmp_path)
+    app.state.tunnel = PublicTunnel(8001, exe="cloudflared")
+    app.state.tunnel.retrying = True
+    with TestClient(app, client=LOCAL) as c:
+        assert c.get("/api/phone-link").json()["public_pending"] is True
+        app.state.tunnel.url = ReadyTunnel.url
+        assert c.get("/api/phone-link").json()["public_pending"] is False
 
 
 class ReadyTunnel:
