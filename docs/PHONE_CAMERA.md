@@ -131,5 +131,6 @@ Things to know:
 | No "Any network (Tailscale)" switch | Tailscale isn't on for this laptop. Turn it on, restart the server, reload the Cameras page. |
 | Tailscale link doesn't load on the phone | Is Tailscale switched on on the phone, with the same account? Look for the Tailscale firewall warning in the server window and run the command it shows (see option D). |
 | `Public link not available: cloudflared is not installed` | Run `winget install --id Cloudflare.cloudflared`, open a new terminal, start again with `--public`. |
-| Public link times out or stops | Check the laptop's internet, then restart DogWatch to get a new link (scan the new QR code). |
+| "Any network (internet): waiting…" or "too many requests" | Cloudflare's free service limits how many links it hands out. Leave DogWatch running: it keeps asking, and the QR code appears by itself. Restarting again and again makes the limit last longer. Start DogWatch well before a demo. |
+| Public link times out or stops | Check the laptop's internet. DogWatch gets a new link by itself; scan the new QR code. |
 | "Camera permission was denied" | Browser settings → Site settings → Camera → allow for the laptop's address, then reload. |

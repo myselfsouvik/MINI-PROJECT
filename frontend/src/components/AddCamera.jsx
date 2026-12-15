@@ -94,6 +94,12 @@ function Phone({ onAdded }) {
 
   useEffect(() => { run("Getting the phone link…", async () => setInfo(await api("/api/phone-link"))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The public link can arrive late or change: keep the code on screen current.
+  useEffect(() => {
+    const t = setInterval(() => api("/api/phone-link").then(setInfo).catch(() => {}), 5000);
+    return () => clearInterval(t);
+  }, []);
+
   // A phone that connects through its browser appears as a new camera: hand it over.
   useEffect(() => {
     const before = new Set(first.current.split(",").filter(Boolean));
@@ -117,8 +123,11 @@ function Phone({ onAdded }) {
       <h3>Connect a phone</h3>
       {info && info.enabled && link ? (
         <>
-          {kinds.length > 1 ? (
+          {kinds.length > 1 || info.public_pending ? (
             <div className="segmented net-pick" role="radiogroup" aria-label="Phone network">
+              {info.public_pending
+                ? <button type="button" role="radio" aria-checked="false" disabled>{NET_NAME.internet}: waiting…</button>
+                : null}
               {kinds.map((k) => (
                 <button key={k} type="button" role="radio" aria-checked={k === kind} onClick={() => setNet(k)}>
                   {NET_NAME[k]}
@@ -127,7 +136,7 @@ function Phone({ onAdded }) {
             </div>
           ) : null}
           <div className="qr">
-            <img src={withToken(link.qr_url)} alt="QR code that opens the phone camera page" width="168" height="168" />
+            <img src={withToken(`${link.qr_url}&v=${encodeURIComponent(new URL(link.url).host)}`)} alt="QR code that opens the phone camera page" width="168" height="168" />
             <div>
               <ol>
                 {kind === "internet"
